@@ -1,0 +1,354 @@
+'use strict';
+// ===== World: chunk storage + procedural terrain =====
+
+const CS = 16;          // chunk size (x,z)
+const CH = 128;         // world height
+const SEA = 54;         // sea level
+const CHUNK_VOL = CS * CS * CH;
+
+function bidx(x, y, z) { return x | (z << 4) | (y << 8); }
+function ckey(cx, cz) { return ((cx + 32768) << 16) | ((cz + 32768) & 0xffff); }
+
+class Chunk {
+  constructor(cx, cz) {
+    this.cx = cx; this.cz = cz;
+    this.key = ckey(cx, cz);
+    this.blocks = new Uint8Array(CHUNK_VOL);
+    this.light = null;      // (sky<<4)|blk, filled by mesher
+    this.maxY = 0;          // highest non-air y
+    this.dirty = true;
+    this.meshed = false;
+    this.meshOpaque = null;
+    this.meshTrans = null;
+  }
+}
+
+class World {
+  constructor(seed, mods) {
+    this.seed = seed >>> 0;
+    const s = this.seed;
+    this.nCont = new SimplexNoise(s);
+    this.nDetail = new SimplexNoise(s + 1);
+    this.nEro = new SimplexNoise(s + 2);
+    this.nRiver = new SimplexNoise(s + 3);
+    this.nForest = new SimplexNoise(s + 4);
+    this.nCave1 = new SimplexNoise(s + 5);
+    this.nCave2 = new SimplexNoise(s + 6);
+    this.nCave3 = new SimplexNoise(s + 7);
+    this.nMisc = new SimplexNoise(s + 8);
+    this.chunks = new Map();
+    this.mods = mods || new Map();   // "cx,cz" -> Map(idx -> id)
+    this.urgent = new Set();         // chunks to remesh ASAP
+    this._last = null;
+  }
+
+  getChunk(cx, cz) {
+    const l = this._last;
+    if (l && l.cx === cx && l.cz === cz) return l;
+    const c = this.chunks.get(ckey(cx, cz));
+    if (c) this._last = c;
+    return c;
+  }
+
+  getBlock(x, y, z) {
+    if (y < 0) return B.BEDROCK;
+    if (y >= CH) return B.AIR;
+    const c = this.getChunk(x >> 4, z >> 4);
+    if (!c) return -1;
+    return c.blocks[(x & 15) | ((z & 15) << 4) | (y << 8)];
+  }
+
+  // Missing chunks count as solid so the player never falls into unloaded space
+  isSolid(x, y, z) {
+    const b = this.getBlock(x, y, z);
+    return b < 0 ? true : B_SOLID[b] === 1;
+  }
+
+  getLight(x, y, z) {
+    if (y >= CH) return 0xf0;
+    if (y < 0) return 0;
+    const c = this.getChunk(x >> 4, z >> 4);
+    if (!c || !c.light) return 0xf0;
+    return c.light[(x & 15) | ((z & 15) << 4) | (y << 8)];
+  }
+
+  setBlock(x, y, z, id) {
+    if (y < 0 || y >= CH) return false;
+    const cx = x >> 4, cz = z >> 4;
+    const c = this.getChunk(cx, cz);
+    if (!c) return false;
+    const lx = x & 15, lz = z & 15, i = bidx(lx, y, lz);
+    if (c.blocks[i] === id) return false;
+    c.blocks[i] = id;
+    const sk = cx + ',' + cz;
+    let m = this.mods.get(sk);
+    if (!m) { m = new Map(); this.mods.set(sk, m); }
+    m.set(i, id);
+    if (id !== B.AIR && y > c.maxY) c.maxY = y;
+    c.dirty = true; c.lightStale = true;
+    this.urgent.add(c);
+    // neighbours: faces on borders need a fast update, light changes a lazy one
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dz) continue;
+      const n = this.getChunk(cx + dx, cz + dz);
+      if (!n) continue;
+      n.dirty = true; n.lightStale = true;
+      const nearX = dx === 0 || (dx < 0 ? lx <= 1 : lx >= 14);
+      const nearZ = dz === 0 || (dz < 0 ? lz <= 1 : lz >= 14);
+      if (nearX && nearZ) this.urgent.add(n);
+    }
+    if (this.onSet) this.onSet(x, y, z, id);   // LAN: share the change
+    return true;
+  }
+
+  // apply a change that came from another player: chunks that aren't loaded here only record it
+  setBlockAnywhere(x, y, z, id) {
+    if (y < 0 || y >= CH) return false;
+    if (this.getChunk(x >> 4, z >> 4)) return this.setBlock(x, y, z, id);
+    const sk = (x >> 4) + ',' + (z >> 4);
+    let m = this.mods.get(sk);
+    if (!m) { m = new Map(); this.mods.set(sk, m); }
+    m.set(bidx(x & 15, y, z & 15), id);
+    return true;
+  }
+
+  // ----- terrain -----
+  columnInfo(x, z) {
+    const cont = fbm2(this.nCont, x / 720, z / 720, 4);
+    const detail = fbm2(this.nDetail, x / 90, z / 90, 4);
+    const ero = fbm2(this.nEro, x / 400, z / 400, 3);
+    const ridgeN = 1 - Math.abs(fbm2(this.nEro, x / 150 + 31.7, z / 150 - 12.3, 4));
+    const riv = Math.abs(fbm2(this.nRiver, x / 540, z / 540, 3));
+    const land = smoothstep(-0.3, -0.06, cont);
+    const oceanH = SEA - 9 - clamp((-cont - 0.3) * 45, 0, 18) + detail * 3;
+    const mount = smoothstep(0.08, 0.55, ero);
+    const landH = SEA + 3 + Math.max(0, cont + 0.06) * 20 + detail * (5 + mount * 7) + mount * (12 + ridgeN * ridgeN * 40);
+    let h = oceanH + (landH - oceanH) * land;
+    const rv = (1 - smoothstep(0.014, 0.065, riv)) * smoothstep(0.2, 0.6, land);
+    if (rv > 0) {
+      const target = SEA - 2 - rv * 3;
+      if (h > target) h = h + (target - h) * Math.min(1, rv * 1.3);
+    }
+    const forest = fbm2(this.nForest, x / 220, z / 220, 2);
+    return { h: Math.floor(h), river: rv, forest, mount, land };
+  }
+
+  biomeName(x, z) {
+    const c = this.columnInfo(x, z);
+    if (c.h < SEA - 1) return c.river > 0.3 ? '강' : '바다';
+    if (c.h <= SEA + 1) return '해변';
+    if (c.h > 94) return '설산';
+    if (c.mount > 0.45) return '산';
+    if (c.forest > 0.12) return '숲';
+    return '평원';
+  }
+
+  generate(chunk) {
+    const b = chunk.blocks;
+    const bx = chunk.cx * CS, bz = chunk.cz * CS;
+    const rng = mulberry32(hash3i(this.seed, chunk.cx, 77, chunk.cz));
+    const heights = new Int16Array(256);
+    const infos = new Array(256);
+    let maxY = SEA;
+
+    // --- base terrain columns ---
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+      const wx = bx + x, wz = bz + z;
+      const info = this.columnInfo(wx, wz);
+      const h = clamp(info.h, 4, CH - 12);
+      heights[z * 16 + x] = h; infos[z * 16 + x] = info;
+      if (h > maxY) maxY = h;
+      const misc = this.nMisc.noise2D(wx / 24, wz / 24);
+      const dirtDepth = 3 + ((hash3i(this.seed, wx, 1, wz) & 3) === 0 ? 1 : 0);
+      let top, filler;
+      if (h < SEA - 1) {
+        top = misc > 0.45 ? B.GRAVEL : (misc < -0.55 && h > SEA - 8 ? B.CLAY : B.SAND);
+        filler = top === B.CLAY ? B.CLAY : B.SAND;
+      } else if (h <= SEA + 1) { top = B.SAND; filler = B.SAND; }
+      else if (h > 93 + misc * 4) { top = B.SNOW; filler = B.STONE; }
+      else if (h > 82 && misc > 0.15 && info.mount > 0.5) { top = B.STONE; filler = B.STONE; }
+      else if (info.river > 0.5 && h <= SEA + 3) { top = B.SAND; filler = B.SAND; }
+      else { top = B.GRASS; filler = B.DIRT; }
+
+      for (let y = 0; y <= h; y++) {
+        let id;
+        if (y === 0) id = B.BEDROCK;
+        else if (y <= 2 && rng() < (y === 1 ? 0.6 : 0.3)) id = B.BEDROCK;
+        else if (y === h) id = top;
+        else if (y > h - dirtDepth) id = filler;
+        else if (filler === B.SAND && y > h - dirtDepth - 2) id = B.SANDSTONE;
+        else id = B.STONE;
+        b[bidx(x, y, z)] = id;
+      }
+      for (let y = h + 1; y <= SEA; y++) b[bidx(x, y, z)] = B.WATER;
+    }
+
+    // --- caves (noise sampled on a coarse grid, trilinear interpolated) ---
+    this.carveCaves(chunk, heights, infos);
+
+    // --- ores & underground blobs ---
+    const vein = (id, count, size, ymin, ymax, replace) => {
+      for (let i = 0; i < count; i++) {
+        let x = rng() * 16 | 0, y = ymin + (rng() * (ymax - ymin) | 0), z = rng() * 16 | 0;
+        for (let j = 0; j < size; j++) {
+          if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < CH) {
+            const k = bidx(x, y, z);
+            if (b[k] === (replace || B.STONE)) b[k] = id;
+          }
+          const r = rng() * 3 | 0, s = rng() < 0.5 ? -1 : 1;
+          if (r === 0) x += s; else if (r === 1) y += s; else z += s;
+        }
+      }
+    };
+    vein(B.DIRT, 3, 24, 5, 80);
+    vein(B.GRAVEL, 3, 22, 5, 70);
+    vein(B.COAL_ORE, 18, 12, 5, 100);
+    vein(B.IRON_ORE, 11, 7, 3, 64);
+    vein(B.GOLD_ORE, 3, 6, 3, 32);
+    vein(B.DIAMOND_ORE, 2, 5, 2, 16);
+
+    // --- trees ---
+    const ci = infos[8 * 16 + 8];
+    const density = ci.forest > 0.12 ? 7 + ci.forest * 8 : ci.forest > -0.08 ? 1.2 : 0.25;
+    const attempts = Math.floor(density) + (rng() < density % 1 ? 1 : 0);
+    for (let t = 0; t < attempts; t++) {
+      const x = 2 + (rng() * 12 | 0), z = 2 + (rng() * 12 | 0);
+      const h = heights[z * 16 + x];
+      if (b[bidx(x, h, z)] !== B.GRASS || h <= SEA + 1 || h > 88) continue;
+      const big = rng() < 0.1;
+      const trunk = 4 + (rng() * 3 | 0) + (big ? 2 : 0);
+      const top = h + trunk;
+      if (top + 2 >= CH) continue;
+      if (b[bidx(x, h + 1, z)] === B.LOG) continue;
+      b[bidx(x, h, z)] = B.DIRT;
+      for (let y = 1; y <= trunk; y++) b[bidx(x, h + y, z)] = B.LOG;
+      for (let ly = top - (big ? 3 : 2); ly <= top + 1; ly++) {
+        const r = ly <= top - 1 ? 2 : 1;
+        for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) === r && Math.abs(dz) === r && (ly === top + 1 || rng() < 0.5)) continue;
+          if (ly === top + 1 && r === 1 && dx !== 0 && dz !== 0) continue;
+          const k = bidx(x + dx, ly, z + dz);
+          if (b[k] === B.AIR) b[k] = B.LEAVES;
+        }
+      }
+      if (top + 1 > maxY) maxY = top + 1;
+    }
+
+    // --- plants ---
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+      const h = heights[z * 16 + x];
+      if (h + 1 >= CH) continue;
+      if (b[bidx(x, h, z)] !== B.GRASS || b[bidx(x, h + 1, z)] !== B.AIR) continue;
+      const info = infos[z * 16 + x];
+      const r = (hash3i(this.seed, bx + x, h, bz + z) % 10000) / 10000;
+      const grassP = info.forest > 0.12 ? 0.1 : 0.2;
+      let id = 0;
+      if (r < grassP) id = B.TALL_GRASS;
+      else if (r < grassP + 0.012) id = B.FLOWER_RED;
+      else if (r < grassP + 0.024) id = B.FLOWER_YELLOW;
+      else if (info.forest > 0.12 && r < grassP + 0.034) id = r < grassP + 0.029 ? B.MUSHROOM_BROWN : B.MUSHROOM_RED;
+      if (id) b[bidx(x, h + 1, z)] = id;
+    }
+
+    // --- player modifications ---
+    const m = this.mods.get(chunk.cx + ',' + chunk.cz);
+    if (m) for (const [i, id] of m) { b[i] = id; const y = i >> 8; if (id && y > maxY) maxY = y; }
+
+    chunk.maxY = Math.min(CH - 1, maxY + 1);
+  }
+
+  carveCaves(chunk, heights, infos) {
+    const b = chunk.blocks;
+    const bx = chunk.cx * CS, bz = chunk.cz * CS;
+    const GX = 5, GY = 33; // samples at x,z = 0,4,8,12,16 ; y = 0,4,...,128
+    const n1 = new Float32Array(GX * GX * GY), n2 = new Float32Array(GX * GX * GY), n3 = new Float32Array(GX * GX * GY);
+    let maxH = 0;
+    for (let i = 0; i < 256; i++) if (heights[i] > maxH) maxH = heights[i];
+    const gyMax = Math.min(GY - 1, Math.ceil(maxH / 4) + 1);
+    for (let gy = 0; gy <= gyMax; gy++) for (let gz = 0; gz < GX; gz++) for (let gx = 0; gx < GX; gx++) {
+      const wx = bx + gx * 4, wy = gy * 4, wz = bz + gz * 4;
+      const k = (gy * GX + gz) * GX + gx;
+      n1[k] = this.nCave1.noise3D(wx / 48, wy / 30, wz / 48);
+      n2[k] = this.nCave2.noise3D(wx / 48, wy / 30, wz / 48);
+      n3[k] = this.nCave3.noise3D(wx / 80, wy / 44, wz / 80);
+    }
+    const sample = (arr, x, y, z) => {
+      const gx = x >> 2, gy = y >> 2, gz = z >> 2;
+      const tx = (x & 3) / 4, ty = (y & 3) / 4, tz = (z & 3) / 4;
+      const i000 = (gy * GX + gz) * GX + gx;
+      const i100 = i000 + 1, i010 = i000 + GX * GX, i001 = i000 + GX;
+      const i110 = i010 + 1, i011 = i010 + GX, i101 = i001 + 1, i111 = i011 + 1;
+      const a = arr[i000] + (arr[i100] - arr[i000]) * tx;
+      const bb = arr[i001] + (arr[i101] - arr[i001]) * tx;
+      const c = arr[i010] + (arr[i110] - arr[i010]) * tx;
+      const d = arr[i011] + (arr[i111] - arr[i011]) * tx;
+      const e = a + (bb - a) * tz, f = c + (d - c) * tz;
+      return e + (f - e) * ty;
+    };
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+      const h = heights[z * 16 + x];
+      const info = infos[z * 16 + x];
+      const wet = h <= SEA + 2 || info.river > 0.05;
+      const yTop = wet ? h - 6 : h;
+      for (let y = 1; y <= yTop; y++) {
+        const k = bidx(x, y, z);
+        const cur = b[k];
+        if (cur === B.BEDROCK || cur === B.WATER) continue;
+        const a = sample(n1, x, y, z), c = sample(n2, x, y, z);
+        let carve = a * a + c * c < 0.0045 * (y < 20 ? 1.6 : 1);
+        if (!carve && y < 44) {
+          const d = sample(n3, x, y, z);
+          carve = d > 0.6 - (44 - y) * 0.002;
+        }
+        if (carve) {
+          // don't open the surface right under the ocean / rivers
+          b[k] = y <= 10 ? B.LAVA : B.AIR;
+        }
+      }
+      // don't leave floating grass plants / exposed dirt-top issues: if surface carved, nothing to do
+    }
+  }
+
+  // Find a safe surface position near (x,z) using only noise (before chunks exist)
+  findSpawn() {
+    for (let r = 0; r < 400; r += 4) {
+      for (let a = 0; a < Math.max(1, r * 1.5); a++) {
+        const ang = (a / Math.max(1, r * 1.5)) * Math.PI * 2;
+        const x = Math.round(Math.cos(ang) * r), z = Math.round(Math.sin(ang) * r);
+        const c = this.columnInfo(x, z);
+        if (c.h > SEA + 2 && c.h < 84 && c.river < 0.05) return { x, z };
+      }
+    }
+    return { x: 0, z: 0 };
+  }
+
+  topSolidY(x, z) {
+    for (let y = CH - 1; y > 0; y--) {
+      const b = this.getBlock(x, y, z);
+      if (b > 0 && (B_SOLID[b] || B_RENDER[b] === R_FLUID)) return y;
+    }
+    return SEA;
+  }
+
+  serializeMods() {
+    const out = {};
+    for (const [k, m] of this.mods) {
+      if (!m.size) continue;
+      const arr = [];
+      for (const [i, id] of m) arr.push(i, id);
+      out[k] = arr;
+    }
+    return out;
+  }
+
+  static deserializeMods(obj) {
+    const mods = new Map();
+    if (!obj) return mods;
+    for (const k in obj) {
+      const arr = obj[k], m = new Map();
+      for (let i = 0; i + 1 < arr.length; i += 2) m.set(arr[i], arr[i + 1]);
+      mods.set(k, m);
+    }
+    return mods;
+  }
+}
