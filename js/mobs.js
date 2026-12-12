@@ -1296,6 +1296,18 @@ class Arrow {
           }
         }
       } else {
+        // PvP: a player's arrow hits the other players (only those in survival mode can be hurt)
+        if (g.net && g.net.isHost) {
+          const shooter = this.owner || g.player, name = this.owner ? this.owner.name : g.net.name;
+          for (const pl of g.allPlayers()) {
+            if (pl === shooter || !pl.targetable) continue;
+            if (Math.abs(nx - pl.pos.x) < 0.38 && Math.abs(nz - pl.pos.z) < 0.38 && ny > pl.pos.y - 0.05 && ny < pl.pos.y + 1.85) {
+              pl.damage(dmg, `${name}의 화살에 맞았습니다`, { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, 3.5);
+              Sound.arrowHit(nx, ny, nz);
+              return false;
+            }
+          }
+        }
         for (const m of this.mgr.mobs) {
           if (!m.alive) continue;
           const hw = m.def.w / 2 + 0.12;

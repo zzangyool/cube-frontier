@@ -9,13 +9,15 @@
 //  - room code (any web page, even a static one): browsers talk directly over WebRTC. The free PeerJS
 //    cloud server only introduces them; the host's game does the relay's routing itself.
 
-const NET_VERSION = 2;
+const NET_VERSION = 3;   // 3: PvP
 const NET_MODES = { s: 'survival', c: 'creative', x: 'spectator' };
 const netMode = m => (m === 'creative' ? 'c' : m === 'spectator' ? 'x' : 's');
 const SNAP_HZ = 15, STATE_HZ = 20;
 const NET_VIEW = 80;        // entities are sent to a friend within this distance
 const REMOTE_CHUNK_R = 5;   // chunks the host keeps loaded (and simulated) around each friend
 const r2 = v => Math.round(v * 100) / 100;
+const PVP_REACH = 7;        // the host accepts a friend's melee hit up to this far (reach 3 + lag)
+const PVP_COOL = 0.45;      // a player can be hit again after this long (their invulnerability window)
 
 function lanUrl() {
   // only pages served by server.js have the LAN relay (it marks them); anywhere else: room codes
@@ -113,10 +115,14 @@ class PlayerAvatar {
     this.walk = 0; this.walkAmt = 0; this.swingT = 0; this.hurtT = 0; this.dead = false; this.deadT = 0;
     this.placed = false;
     this.armorKey = ''; this.armorMeshes = [];
-    this.spectator = false;
+    this.spectator = false; this.creative = false;
+    this.hitCool = 0;   // PvP: time until this player can be hit again
   }
 
-  // o: {x,y,z,yaw,pitch,held,swing,hurt,dead,spec,armor}
+  // can this player be hurt? (creative and spectator players are invulnerable)
+  get vulnerable() { return this.placed && !this.dead && !this.spectator && !this.creative; }
+
+  // o: {x,y,z,yaw,pitch,held,swing,hurt,dead,spec,crea,armor}
   setState(o) {
     this.target.set(o.x, o.y, o.z);
     if (!this.placed) { this.pos.copy(this.target); this.yaw = o.yaw; this.placed = true; }
@@ -125,6 +131,7 @@ class PlayerAvatar {
     if (o.hurt) this.hurtT = Math.max(this.hurtT, 0.15);
     this.dead = !!o.dead;
     this.spectator = !!o.spec;   // spectators are invisible to everyone else
+    this.creative = !!o.crea;
     if (o.held !== this.heldId) this.setHeld(o.held || 0);
     if (o.armor) this.setArmor(o.armor);
   }
@@ -186,6 +193,7 @@ class PlayerAvatar {
     this.tag.visible = !this.dead;
     this.root.visible = !this.spectator;
     if (this.hurtT > 0) this.hurtT -= dt;
+    if (this.hitCool > 0) this.hitCool -= dt;
     const br = lightBrightness(this.game.world, this.pos.x, this.pos.y + 1.2, this.pos.z, this.game.sky.daylight);
     const red = this.hurtT > 0 || this.dead;
     this.mat.color.setRGB(br, red ? br * 0.4 : br, red ? br * 0.4 : br);
@@ -268,7 +276,7 @@ class RemotePlayer {
     if (Array.isArray(m.ar)) this.armor = m.ar.map(v => v | 0).slice(0, 4);
     if (m.room) this.room = m.room;
     this.ready = true;
-    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', armor: this.armor });
+    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', crea: this.mode === 'creative', armor: this.armor });
   }
 
   // a monster or arrow hit this friend: their own game applies it (armour of invulnerability, knockback)
@@ -622,6 +630,19 @@ class NetConn {
     } finally { this.applying = false; }
   }
 
+  // PvP: the nearest other player along a ray from the camera, within maxDist (spectators can't be hit)
+  raycastPlayers(o, d, maxDist) {
+    let best = null, bt = maxDist;
+    for (const t of this.playerTargets()) {
+      const a = t.avatar;
+      if (!a.placed || a.dead || a.spectator) continue;
+      const hw = P_W / 2 + 0.05, p = a.pos;
+      const dist = rayAABB(o.x, o.y, o.z, d.x, d.y, d.z, p.x - hw, p.y, p.z - hw, p.x + hw, p.y + P_H + 0.05, p.z + hw, bt);
+      if (dist >= 0 && dist <= bt) { bt = dist; best = t; }
+    }
+    return best ? { target: best, dist: bt } : null;
+  }
+
   close() {
     this.closing = true;
     if (this.link) this.link.close();
@@ -755,6 +776,36 @@ class NetHost extends NetConn {
 
   findMob(nid) { for (const m of this.game.mobs.mobs) if (m.nid === nid) return m; return null; }
 
+  playerTargets() {
+    const out = [];
+    for (const rp of this.remotes.values()) if (rp.ready) out.push({ id: rp.id, avatar: rp.avatar, rp });
+    return out;
+  }
+
+  // the host hit a friend (melee)
+  hitPlayer(t, dmg, kb) {
+    const rp = t.rp, a = rp.avatar;
+    if (!rp.targetable || a.hitCool > 0) return false;
+    a.hitCool = PVP_COOL;
+    return rp.damage(dmg, `${this.name}에게 살해당했습니다`, this.game.player.pos, kb);
+  }
+
+  // a friend hit another player (id 0: the host)
+  pvp(rp, m) {
+    const g = this.game;
+    if (!rp.alivePlayer || rp.mode === 'spectator') return;
+    const dmg = Math.min(+m.dmg || 0, 40), kb = clamp(+m.kb || 0, 0, 12);
+    if (!(dmg > 0)) return;
+    const target = m.id === 0 ? g.player : this.remotes.get(m.id);
+    if (!target || target === rp || !target.targetable) return;
+    if (target.pos.distanceTo(rp.pos) > PVP_REACH) return;
+    if (target !== g.player) {
+      if (target.avatar.hitCool > 0) return;
+      target.avatar.hitCool = PVP_COOL;
+    }
+    target.damage(dmg, `${rp.name}에게 살해당했습니다`, { x: rp.pos.x, z: rp.pos.z }, kb);
+  }
+
   onClientMsg(rp, m) {
     const g = this.game;
     switch (m.t) {
@@ -783,6 +834,7 @@ class NetHost extends NetConn {
         break;
       }
       case 'shear': { const mob = this.findMob(m.id); if (mob) mob.shear(); break; }
+      case 'pvp': this.pvp(rp, m); break;
       case 'arrow': {
         const a = m.a;
         if (Array.isArray(a) && a.length >= 8) g.mobs.spawnArrow(a[0], a[1], a[2], a[3], a[4], a[5], true, a[6], !!a[7], rp);
@@ -843,14 +895,14 @@ class NetHost extends NetConn {
 
   sendSnapshots() {
     const g = this.game, p = g.player;
-    // flags: 1 swing, 2 hurt, 4 dead, 8 spectator (invisible); last column: worn armour
+    // flags: 1 swing, 2 hurt, 4 dead, 8 spectator (invisible), 16 creative (can't be hurt); last column: worn armour
     const players = [[0, this.name, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(p.yaw), r2(p.pitch),
-      g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0),
+      g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0) | (g.mode === 'creative' ? 16 : 0),
       g.inventory.armorIds()]];
     for (const rp of this.remotes.values()) {
       if (!rp.ready) continue;
       players.push([rp.id, rp.name, r2(rp.pos.x), r2(rp.pos.y), r2(rp.pos.z), r2(rp.yaw), r2(rp.pitch), rp.held,
-        (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0), rp.armor]);
+        (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0) | (rp.mode === 'creative' ? 16 : 0), rp.armor]);
     }
     const mobs = [], items = [], tnts = [], arrows = [];
     for (const m of g.mobs.mobs) {
@@ -991,6 +1043,21 @@ class NetClient extends NetConn {
     return true;
   }
 
+  playerTargets() {
+    const out = [];
+    for (const [id, avatar] of this.avatars) out.push({ id, avatar });
+    return out;
+  }
+
+  // this player hit another one: the host checks it and hurts them in their own game
+  hitPlayer(t, dmg, kb) {
+    const a = t.avatar;
+    if (!a.vulnerable || a.hitCool > 0) return false;
+    a.hitCool = PVP_COOL; a.hurtT = 0.3;
+    this.send({ t: 'pvp', id: t.id, dmg: r2(dmg), kb: r2(kb) });
+    return true;
+  }
+
   spawnItem(stack, x, y, z, vx, vy, vz, pd) {
     this.send({ t: 'spawn', items: [{ id: stack.id, count: stack.count, dur: stack.dur, x: r2(x), y: r2(y), z: r2(z), vx: r2(vx), vy: r2(vy), vz: r2(vz), pd }] });
   }
@@ -1072,7 +1139,7 @@ class NetClient extends NetConn {
       }
       for (const [k, o] of map) if (!seen.has(k)) { o.dispose(); map.delete(k); }
     };
-    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, armor: r[9] }));
+    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, armor: r[9] }));
     g.mobs.applySnapshot(m.m);
     sync(this.items, m.i, r => new ItemProxy(g, r[1], r[2], r[3], r[4]), (it, r) => it.target.set(r[2], r[3], r[4]));
     sync(this.arrows, m.a, r => new ArrowProxy(g, r[1], r[2], r[3]), (a, r) => { a.target.set(r[1], r[2], r[3]); a.vel.set(r[4], r[5], r[6]); });

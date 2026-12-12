@@ -196,7 +196,7 @@ class Game {
     this.world = new World(data.seed, World.deserializeMods(data.mods));
     this.mobs = new MobManager(this);
     this.mobs.deserialize(data.mobs);
-    this.attackTimer = 10; this.bowCharge = 0; this.targetMob = null;
+    this.attackTimer = 10; this.bowCharge = 0; this.targetMob = null; this.targetPlayer = null;
     this.furnaces = new Map(Object.entries(data.furnaces || {}));
     this.player = new Player(this);
     this.inventory = new Inventory();
@@ -820,6 +820,7 @@ class Game {
     if (e.button === 0) {
       this.mouse.left = true;
       this.hand.doSwing();
+      if (this.targetPlayer) { this.attackPlayer(this.targetPlayer); this.mouse.left = false; return; }
       if (this.targetMob) { this.attackMob(this.targetMob); this.mouse.left = false; return; }
       this.attackTimer = 0;
       if (!this.target) Sound.swing();
@@ -1176,7 +1177,8 @@ class Game {
 
   attackProgress() { return clamp(this.attackTimer * this.weaponStats().speed, 0, 1); }
 
-  attackMob(m) {
+  // damage and knockback of a melee hit right now (charge, critical jump hits, sprint knockback)
+  meleeHit() {
     const p = this.player, ws = this.weaponStats();
     const prog = this.attackProgress();
     let dmg = ws.attack * (0.2 + prog * prog * 0.8);
@@ -1184,11 +1186,28 @@ class Game {
     if (crit) dmg *= 1.5;
     let kb = prog > 0.9 ? 5.5 : 3;
     if (p.sprinting && prog > 0.9) kb += 4;
-    const hit = m.hurt(dmg, p.pos, kb, true);
     this.attackTimer = 0;
-    if (!hit) { Sound.swing(); return; }
+    return { dmg, crit, kb, ws };
+  }
+
+  attackMob(m) {
+    const h = this.meleeHit();
+    if (!m.hurt(h.dmg, this.player.pos, h.kb, true)) { Sound.swing(); return; }
+    this.afterHit(h, m.pos.x, m.pos.y + m.def.h * 0.6, m.pos.z);
+  }
+
+  // PvP: hit another player in a multiplayer world (players in creative or spectator mode can't be hurt)
+  attackPlayer(t) {
+    const h = this.meleeHit();
+    if (!this.net || !this.net.hitPlayer(t, h.dmg, h.kb)) { Sound.swing(); return; }
+    const a = t.avatar;
+    this.afterHit(h, a.pos.x, a.pos.y + P_H * 0.6, a.pos.z);
+  }
+
+  // sound, blood / critical sparks and weapon wear after a melee hit landed
+  afterHit(h, cx, cy, cz) {
+    const p = this.player, ws = h.ws, crit = h.crit;
     Sound.hit(crit);
-    const cx = m.pos.x, cy = m.pos.y + m.def.h * 0.6, cz = m.pos.z;
     const n = crit ? 14 : 5;
     for (let i = 0; i < n; i++) {
       const c = crit ? [1, 0.95, 0.6] : [0.6, 0.1, 0.1];
@@ -1260,7 +1279,7 @@ class Game {
   updateInteraction(dt) {
     const p = this.player, cam = this.camera;
     if (this.mode === 'spectator') {
-      this.target = null; this.targetMob = null;
+      this.target = null; this.targetMob = null; this.targetPlayer = null;
       this.selection.visible = false; this.crack.visible = false;
       this.breakProgress = 0; this.eatTimer = 0;
       return;
@@ -1272,8 +1291,11 @@ class Game {
     // entities in front of the block under the crosshair take priority (reach 3 in survival, like the original)
     const mobReach = Math.min(this.mode === 'creative' ? 5 : 3, hit ? hit.dist + 0.01 : 99);
     const mh = this.mobs.raycast(cam.position.x, cam.position.y, cam.position.z, dir.x, dir.y, dir.z, mobReach);
-    this.targetMob = mh ? mh.mob : null;
-    if (this.targetMob) hit = null;
+    // other players (multiplayer) in front of both
+    const ph = this.net ? this.net.raycastPlayers(cam.position, dir, mh ? mh.dist : mobReach) : null;
+    this.targetPlayer = ph ? ph.target : null;
+    this.targetMob = mh && !ph ? mh.mob : null;
+    if (this.targetMob || this.targetPlayer) hit = null;
     this.target = hit;
     if (hit) {
       const bx = B_BOX[hit.id] || [0, 0, 0, 1, 1, 1];
