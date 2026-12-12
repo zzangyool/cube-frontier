@@ -20,7 +20,7 @@
     <div id="debug" class="hidden"></div>
     <div id="mode-badge"></div>
     <div id="toast"></div>
-    <div id="chat-wrap"><div id="chat"></div><input id="chat-input" class="hidden" type="text" maxlength="120" placeholder="메시지를 입력하고 Enter (ESC: 취소)"></div>
+    <div id="chat-wrap"><div id="chat"></div><div id="chat-suggest" class="hidden"></div><input id="chat-input" class="hidden" type="text" maxlength="120" placeholder="메시지를 입력하고 Enter (/: 명령어, ESC: 취소)"></div>
     <div id="item-name"></div>
     <div id="bottom-hud">
       <div id="status-row">
@@ -156,7 +156,8 @@
         <tr><td>G</td><td>게임 모드 바꾸기: 서바이벌 → 크리에이티브 → 관전</td></tr>
         <tr><td>우클릭 (갑옷 / 스폰 알)</td><td>갑옷 입기 / 블록 위에 몹 소환</td></tr>
         <tr><td>우클릭 (괭이 / 씨앗)</td><td>잔디·흙을 경작지로 / 경작지에 심기</td></tr>
-        <tr><td>T / Enter</td><td>채팅 · 명령어 (/help, /locate village, /weather, /time set)</td></tr>
+        <tr><td>T / Enter</td><td>채팅</td></tr>
+        <tr><td>/</td><td>명령어 입력 (사용 가능한 명령어가 표시되고 Tab으로 자동완성)</td></tr>
         <tr><td>F3</td><td>디버그 정보</td></tr>
         <tr><td>ESC</td><td>일시정지 메뉴</td></tr>
       </table>

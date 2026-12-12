@@ -286,4 +286,11 @@ table.keys td:first-child { color: #ffe070; font-weight: 800; width: 40%; white-
 .chat-line { background: rgba(0, 0, 0, 0.42); color: #fff; font-size: 14px; padding: 2px 6px; text-shadow: 1px 1px 0 #000; transition: opacity 0.3s; word-break: break-all; }
 .chat-line.sys { color: #ffe070; }
 #chat.open .chat-line { opacity: 1 !important; }
+#chat-suggest { background: rgba(0, 0, 0, 0.78); border: 1px solid #555; padding: 3px 0; font-size: 13px; color: #ccc; max-height: 40vh; overflow-y: auto; }
+.sg-row { display: flex; gap: 12px; align-items: baseline; padding: 2px 8px; white-space: nowrap; }
+.sg-row.on { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.sg-main { color: #fff; font-family: Consolas, monospace; }
+.sg-main b { color: #ffe070; font-weight: 700; }
+.sg-sub { color: #9a9a9a; overflow: hidden; text-overflow: ellipsis; }
+.sg-help { color: #777; font-size: 11px; padding: 3px 8px 1px; border-top: 1px solid #333; margin-top: 2px; }
 #chat-input { pointer-events: auto; background: rgba(0, 0, 0, 0.6); border: 2px solid #aaa; color: #fff; font-size: 15px; padding: 6px 8px; outline: none; font-family: inherit; }

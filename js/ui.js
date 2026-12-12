@@ -236,8 +236,10 @@ class UI {
     input.addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); const v = input.value; input.value = ''; this.g.closeChat(v); }
       else if (e.key === 'Escape') { e.preventDefault(); input.value = ''; this.g.closeChat(''); }
+      else if (e.key === 'Tab') { e.preventDefault(); this.completeCommand(e.shiftKey); }
       e.stopPropagation();
     });
+    input.addEventListener('input', () => { this.tab = null; this.updateSuggest(); });
     $('join-name').addEventListener('keydown', e => { if (e.key === 'Enter') this.doJoin(); });
     $('join-code').addEventListener('keydown', e => { if (e.key === 'Enter') this.doJoin(); });
     $('join-code').addEventListener('input', () => {
@@ -390,11 +392,101 @@ class UI {
     while (box.children.length > 12) box.removeChild(box.firstChild);
   }
   clearChat() { $('chat').innerHTML = ''; this.showChatInput(false); }
-  showChatInput(on) {
+  showChatInput(on, prefix) {
     const input = $('chat-input');
     input.classList.toggle('hidden', !on);
     $('chat').classList.toggle('open', on);
-    if (on) { input.value = ''; setTimeout(() => input.focus(), 0); } else input.blur();
+    this.tab = null;
+    if (on) {
+      // focus at once (the opening key's default is prevented), so fast typing right after "/" isn't lost
+      input.value = prefix || '';
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    } else input.blur();
+    this.updateSuggest();
+  }
+
+  // ---------- command suggestions ----------
+  // what is being typed: the command (part 0) or one of its arguments, and the choices for it
+  commandContext(text) {
+    if (!text.startsWith('/')) return null;
+    const parts = text.slice(1).split(' ');
+    const last = parts.length - 1, q = parts[last].toLowerCase();
+    if (last === 0) {
+      const list = COMMANDS.filter(c => c.name.startsWith(q) || (c.alias || []).some(a => a.startsWith(q)));
+      return { parts, cmd: null, arg: -1, q, choices: list.map(c => c.name), list };
+    }
+    const cmd = findCommand(parts[0]), arg = last - 1;
+    const opts = cmd && cmd.opts[arg] ? cmd.opts[arg](this.g) : [];
+    return { parts, cmd, arg, q, choices: opts.filter(o => o.toLowerCase().startsWith(q)) };
+  }
+
+  updateSuggest() {
+    const box = $('chat-suggest'), input = $('chat-input');
+    const ctx = !input.classList.contains('hidden') && this.commandContext(input.value);
+    if (!ctx) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    const sel = this.tab ? this.tab.list[this.tab.i] : null;
+    const row = (main, sub, on) => `<div class="sg-row${on ? ' on' : ''}"><span class="sg-main">${main}</span>${sub ? `<span class="sg-sub">${escapeHtml(sub)}</span>` : ''}</div>`;
+    let h = '';
+    if (ctx.arg < 0) {
+      // the command list (all of them right after "/")
+      for (const c of ctx.list) {
+        const name = escapeHtml('/' + c.name), rest = escapeHtml(c.args.length ? ' ' + c.args.join(' ') : '');
+        h += row(`<b>${name}</b>${rest}`, c.desc + (c.alias ? `  (${c.alias.map(a => '/' + a).join(', ')})` : ''), sel === c.name);
+      }
+      if (!ctx.list.length) h = row('알 수 없는 명령어', '/help 로 목록 보기');
+    } else if (!ctx.cmd) {
+      h = row(escapeHtml('/' + ctx.parts[0]), '알 수 없는 명령어 · Backspace로 지우고 다시 고르세요');
+    } else {
+      // usage with the argument being typed highlighted, then its choices
+      const c = ctx.cmd;
+      const usage = '/' + escapeHtml(c.name) + c.args.map((a, i) => ' ' + (i === ctx.arg ? `<b>${escapeHtml(a)}</b>` : escapeHtml(a))).join('');
+      h += row(usage, ctx.arg >= c.args.length ? '입력 끝 · Enter로 실행' : c.desc);
+      for (const o of ctx.choices) {
+        const hint = COMMAND_HINTS[o] || (MOB_DEFS[o] ? MOB_DEFS[o].name : '');
+        h += row(escapeHtml(o), hint, sel === o);
+      }
+    }
+    h += '<div class="sg-help">Tab: 자동완성 (계속 누르면 다음 후보, Shift+Tab: 이전) · Enter: 실행 · ESC: 닫기</div>';
+    box.innerHTML = h;
+    box.classList.remove('hidden');
+  }
+
+  // Tab: finish the word being typed. One choice: take it (and a space if more is expected);
+  // several: first the part they all share, then each choice in turn on further presses.
+  completeCommand(back) {
+    const input = $('chat-input');
+    if (this.tab && input.value === this.tab.text) {
+      const t = this.tab;
+      t.i = (t.i + (back ? -1 : 1) + t.list.length) % t.list.length;
+      t.text = t.head + t.list[t.i];
+      input.value = t.text;
+      this.updateSuggest();
+      return;
+    }
+    const ctx = this.commandContext(input.value);   // only commands complete; plain chat is left alone
+    if (!ctx || !ctx.choices.length) return;
+    const head = '/' + ctx.parts.slice(0, -1).map(p => p + ' ').join('');
+    const L = ctx.choices;
+    const more = c => {
+      const cmd = ctx.arg < 0 ? findCommand(c) : ctx.cmd;
+      return ctx.arg < 0 ? cmd.args.length > 0 : ctx.arg < cmd.args.length - 1;
+    };
+    if (L.length === 1) {
+      input.value = head + L[0] + (more(L[0]) ? ' ' : '');
+      this.tab = null;
+    } else {
+      let common = L[0];
+      for (const c of L) while (!c.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
+      if (common.length > ctx.q.length) { input.value = head + common; this.tab = null; }
+      else {
+        const i = back ? L.length - 1 : 0;
+        this.tab = { head, list: L, i, text: head + L[i] };
+        input.value = this.tab.text;
+      }
+    }
+    input.setSelectionRange(input.value.length, input.value.length);
+    this.updateSuggest();
   }
   updateChat() {
     const now = performance.now(), open = $('chat').classList.contains('open');

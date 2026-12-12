@@ -153,7 +153,8 @@
 | E | 인벤토리 · 제작 |
 | Q / Ctrl+Q | 아이템 1개 / 전부 버리기 |
 | G | 게임 모드 바꾸기 (서바이벌 → 크리에이티브 → 관전) |
-| T / Enter | 채팅 · 명령어: `/gamemode`, `/time set day`, `/weather clear\|rain\|thunder`, `/locate village`, `/tp x y z`, `/summon 몹`, `/help` |
+| T / Enter | 채팅 |
+| / | 명령어 입력: 쓸 수 있는 명령어가 표시되고 Tab으로 자동완성(계속 누르면 다음 후보). `/gamemode`, `/time set day`, `/weather clear\|rain\|thunder`, `/locate village`, `/tp x y z`(~ = 지금 위치), `/summon 몹`, `/help` |
 | F3 | 디버그 정보 |
 | ESC | 일시정지 메뉴 |
 

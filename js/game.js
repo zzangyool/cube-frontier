@@ -5,6 +5,30 @@ const REACH = 5;
 const MODE_ORDER = ['survival', 'creative', 'spectator'];
 const MODE_NAMES = { survival: '서바이벌', creative: '크리에이티브', spectator: '관전' };
 
+// chat commands: shown while typing after "/", completed with Tab. opts[i](game) lists choices for argument i.
+const COMMANDS = [
+  { name: 'gamemode', alias: ['gm'], args: ['<모드>'], desc: '게임 모드 바꾸기 (G키와 같음)', opts: [() => ['survival', 'creative', 'spectator']] },
+  { name: 'time', args: ['set', '<시간>'], desc: '시간 바꾸기 (방장만)', opts: [() => ['set'], () => ['day', 'noon', 'sunset', 'night', 'midnight', '0', '6000', '12000', '18000']] },
+  { name: 'weather', args: ['<날씨>'], desc: '날씨 바꾸기 (방장만)', opts: [() => ['clear', 'rain', 'thunder']] },
+  { name: 'locate', args: ['village'], desc: '가장 가까운 마을 좌표 찾기', opts: [() => ['village']] },
+  {
+    name: 'tp', args: ['<x>', '<y>', '<z>'], desc: '순간이동 (~ = 지금 위치, ~5 = 지금 위치 + 5)',
+    opts: [0, 1, 2].map(k => g => ['~', String(Math.floor(g.player.pos.getComponent(k)))]),
+  },
+  { name: 'summon', args: ['<몹>'], desc: '바라보는 앞에 몹 소환', opts: [() => MOB_TYPES] },
+  { name: 'help', alias: ['?'], args: [], desc: '명령어 목록 보기', opts: [] },
+];
+// Korean labels shown next to the choices
+const COMMAND_HINTS = {
+  survival: '서바이벌', creative: '크리에이티브', spectator: '관전', set: '정하기', day: '아침', noon: '정오', sunset: '해 질 녘', night: '밤',
+  midnight: '자정', 0: '아침', 6000: '정오', 12000: '해 질 녘', 18000: '자정', clear: '맑음', rain: '비', thunder: '뇌우', village: '마을', '~': '지금 위치',
+};
+function findCommand(name) {
+  name = (name || '').toLowerCase();
+  return COMMANDS.find(c => c.name === name || (c.alias || []).includes(name)) || null;
+}
+function commandUsage(c) { return '/' + c.name + (c.args.length ? ' ' + c.args.join(' ') : ''); }
+
 function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist) {
   let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
   const sx = dx > 0 ? 1 : dx < 0 ? -1 : 0, sy = dy > 0 ? 1 : dy < 0 ? -1 : 0, sz = dz > 0 ? 1 : dz < 0 ? -1 : 0;
@@ -311,14 +335,15 @@ class Game {
   }
 
   // ---------- chat ----------
-  openChat() {
+  // prefix: text already in the box ("/" opens it ready for a command)
+  openChat(prefix) {
     if (this.state !== 'playing') return;
     this.state = 'chat';
     this.keys = {};
     this.mouse.left = this.mouse.right = false;
     if (document.pointerLockElement) document.exitPointerLock();
     this.ui.clickToPlay(false);
-    this.ui.showChatInput(true);
+    this.ui.showChatInput(true, prefix);
   }
 
   closeChat(text) {
@@ -391,8 +416,10 @@ class Game {
         return;
       }
       case 'tp': {
-        const n = a.slice(1, 4).map(Number);
-        if (n.length < 3 || n.some(x => !Number.isFinite(x))) { say('사용법: /tp x y z'); return; }
+        // "~" is where the player is now, "~5" five blocks further
+        const base = [Math.floor(p.pos.x), Math.floor(p.pos.y), Math.floor(p.pos.z)];
+        const n = a.slice(1, 4).map((s, k) => (s.startsWith('~') ? base[k] + (s.length > 1 ? Number(s.slice(1)) : 0) : Number(s)));
+        if (n.length < 3 || n.some(x => !Number.isFinite(x))) { say('사용법: /tp x y z  (~ = 지금 위치)'); return; }
         p.pos.set(n[0] + 0.5, clamp(n[1], 1, CH + 20), n[2] + 0.5);
         p.vel.set(0, 0, 0); p.fallPeak = null;
         say(`${n[0]}, ${n[1]}, ${n[2]}(으)로 이동했습니다`);
@@ -405,7 +432,8 @@ class Game {
         return;
       }
       case 'help': case '?':
-        say('명령어: /gamemode, /time set, /weather, /locate village, /tp x y z, /summon');
+        say('명령어 (/ 키로 바로 입력, Tab으로 자동완성):');
+        for (const c of COMMANDS) say(`  ${commandUsage(c)} : ${c.desc}`);
         return;
     }
     say(`알 수 없는 명령어: /${cmd}  (/help)`);
@@ -768,6 +796,7 @@ class Game {
       else if (code === 'KeyG') this.cycleMode();
       else if (code === 'F3') this.ui.toggleDebug();
       else if (code === 'KeyT' || code === 'Enter') { e.preventDefault(); this.openChat(); }
+      else if (code === 'Slash' || code === 'NumpadDivide') { e.preventDefault(); this.openChat('/'); }
       else if (code === 'KeyF' && this.mode === 'creative') this.toggleFly();
       else if (code === 'Space' && this.mode === 'creative') {
         const now = performance.now();
