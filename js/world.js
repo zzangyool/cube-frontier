@@ -311,12 +311,40 @@ class World {
 
   // Find a safe surface position near (x,z) using only noise (before chunks exist)
   findSpawn() {
-    for (let r = 0; r < 400; r += 4) {
+    // Prefer a spot in the middle of a landmass: gentle ground here, and every sample point on
+    // rings around it (out to 64 blocks) is dry land with small height changes (no coast, river or cliff).
+    const okCol = (c) => c.h > SEA + 2 && c.h < 84 && c.river < 0.05;
+    const score = (x, z) => {            // lower is better; Infinity = unusable
+      const c = this.columnInfo(x, z);
+      if (!okCol(c) || c.mount > 0.25 || c.h > SEA + 24) return Infinity;
+      let lo = c.h, hi = c.h;
+      for (const rad of [16, 32, 48, 64]) {
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI * 2 + rad;
+          const s = this.columnInfo(Math.round(x + Math.cos(ang) * rad), Math.round(z + Math.sin(ang) * rad));
+          if (s.h <= SEA + 1 || s.river > 0.02) return Infinity;
+          lo = Math.min(lo, s.h); hi = Math.max(hi, s.h);
+        }
+      }
+      return hi - lo;
+    };
+    let best = null, bestS = Infinity;
+    for (let r = 0; r < 600; r += 8) {
+      const n = Math.max(1, Math.round(r / 4));
+      for (let a = 0; a < n; a++) {
+        const ang = (a / n) * Math.PI * 2;
+        const x = Math.round(Math.cos(ang) * r), z = Math.round(Math.sin(ang) * r);
+        const s = score(x, z);
+        if (s <= 10) return { x, z };    // flat, inland: take the closest such spot
+        if (s < bestS) { bestS = s; best = { x, z }; }
+      }
+    }
+    if (best) return best;
+    for (let r = 0; r < 400; r += 4) {   // tiny islands only: any dry land will do
       for (let a = 0; a < Math.max(1, r * 1.5); a++) {
         const ang = (a / Math.max(1, r * 1.5)) * Math.PI * 2;
         const x = Math.round(Math.cos(ang) * r), z = Math.round(Math.sin(ang) * r);
-        const c = this.columnInfo(x, z);
-        if (c.h > SEA + 2 && c.h < 84 && c.river < 0.05) return { x, z };
+        if (okCol(this.columnInfo(x, z))) return { x, z };
       }
     }
     return { x: 0, z: 0 };
