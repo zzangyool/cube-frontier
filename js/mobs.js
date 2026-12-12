@@ -46,7 +46,8 @@ function lineOfSight(world, ax, ay, az, bx, by, bz) {
 
 // ---------- pathfinding ----------
 const PF = {
-  passable(w, x, y, z) { const b = w.getBlock(x, y, z); return b >= 0 && !B_SOLID[b] && b !== B.LAVA; },
+  doors: false,   // villagers path through closed doors (they open them on the way)
+  passable(w, x, y, z) { const b = w.getBlock(x, y, z); return b >= 0 && (!B_SOLID[b] || (this.doors && B_DOOR[b] === 1)) && b !== B.LAVA; },
   clear(w, x, y, z, H) { for (let i = 0; i < H; i++) if (!this.passable(w, x, y + i, z)) return false; return true; },
   standable(w, x, y, z, H) {
     if (!this.clear(w, x, y, z, H)) return false;
@@ -137,7 +138,7 @@ function findPath(w, sx, sy, sz, tx, ty, tz, H, maxNodes) {
 
 // ---------- skin atlas ----------
 const MobAtlas = {
-  S: 256, canvas: null, ctx: null, img: null, x: 1, y: 1, rowH: 0, tex: null,
+  S: 512, canvas: null, ctx: null, img: null, x: 1, y: 1, rowH: 0, tex: null,
   init() {
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvas.height = this.S;
@@ -209,6 +210,19 @@ const SHEEP_SKIN = [226, 204, 184], SHEEP_FACE = [218, 200, 178], WOOL_BASE = [2
 const Z_SKIN = [92, 142, 78], Z_HAIR = [54, 90, 46], Z_SHIRT = [42, 118, 126], Z_PANTS = [58, 54, 124], Z_SHOE = [70, 70, 70];
 const BONE_C = [204, 204, 198], BONE_D = [150, 150, 144];
 const SP = [52, 44, 38], SP_L = [86, 72, 60];
+const V_SKIN = [186, 134, 104], V_SKIN_D = [160, 112, 86], V_BROW = [66, 46, 34];
+const ROBE = [226, 226, 226];   // painted light grey, tinted per profession
+const IRON = [216, 208, 196], IRON_D = [176, 166, 154], VINE = [72, 122, 44];
+
+const robePaint = P(ROBE, 0.08, { all: (x, y, w, h, rng) => (y >= h - 1 ? [178, 178, 178] : rng() < 0.05 ? [200, 200, 200] : undefined) });
+// iron golem: cracked iron plates with vines growing over them
+const ironPaint = vines => P(IRON, 0.07, {
+  all: (x, y, w, h, rng, face) => {
+    if (vines && face !== 'ny' && ((x * 5 + y * 3 + (x >> 2)) % 11 === 0 || (y > h - 4 && (x + y) % 3 === 0 && rng() < 0.6))) return noisy(VINE, 0.2, rng);
+    if (rng() < 0.05) return noisy(IRON_D, 0.06, rng);
+    return undefined;
+  },
+});
 
 const cowSpots = (x, y, w, h, rng, face) => {
   const fi = FACE_IDX[face];
@@ -245,7 +259,7 @@ function spiderLegs() {
 
 const MOB_DEFS = {
   pig: {
-    name: '돼지', hostile: false, w: 0.9, h: 0.9, eye: 0.6, hp: 10, speed: 1.1, panic: 2.5, stride: 4.2,
+    name: '돼지', hostile: false, animal: true, w: 0.9, h: 0.9, eye: 0.6, hp: 10, speed: 1.1, panic: 2.5, stride: 4.2,
     parts: [
       { n: 'body', s: [10, 8, 16], p: [0, 10, 0], paint: P(PINK, 0.1) },
       { n: 'head', s: [8, 8, 8], p: [0, 12, 6], o: [0, 0, 3], anim: 'head', paint: P(PINK, 0.1, { pz: px({ '1,3': WH, '2,3': K, '5,3': K, '6,3': WH }) }) },
@@ -258,7 +272,7 @@ const MOB_DEFS = {
     drops: m => [[m.fire > 0 ? I.COOKED_PORK : I.RAW_PORK, rnd(1, 3)]],
   },
   cow: {
-    name: '소', hostile: false, w: 0.9, h: 1.4, eye: 1.2, hp: 10, speed: 1.0, panic: 2.4, stride: 3.2,
+    name: '소', hostile: false, animal: true, w: 0.9, h: 1.4, eye: 1.2, hp: 10, speed: 1.0, panic: 2.4, stride: 3.2,
     parts: [
       { n: 'body', s: [12, 10, 18], p: [0, 17, 0], paint: P(COW_B, 0.12, { all: cowSpots }) },
       {
@@ -281,7 +295,7 @@ const MOB_DEFS = {
     },
   },
   sheep: {
-    name: '양', hostile: false, w: 0.9, h: 1.3, eye: 1.1, hp: 8, speed: 1.0, panic: 2.4, stride: 3.2,
+    name: '양', hostile: false, animal: true, w: 0.9, h: 1.3, eye: 1.1, hp: 8, speed: 1.0, panic: 2.4, stride: 3.2,
     parts: [
       { n: 'body', s: [8, 6, 16], p: [0, 16, 0], paint: P(SHEEP_SKIN, 0.08) },
       { n: 'wool', s: [12, 10, 18], p: [0, 16, 0], mat: 'wool', paint: woolPaint },
@@ -382,6 +396,46 @@ const MOB_DEFS = {
       return d;
     },
   },
+  villager: {
+    name: '주민', villager: true, opensDoors: true, w: 0.6, h: 1.95, eye: 1.62, hp: 20, speed: 0.8, panic: 2.7, stride: 3.0,
+    parts: [
+      { n: 'legL', s: [4, 12, 4], p: [-2, 12, 0], o: [0, -6, 0], anim: 'legA', paint: P([92, 70, 52], 0.08) },
+      { n: 'legR', s: [4, 12, 4], p: [2, 12, 0], o: [0, -6, 0], anim: 'legB', paint: P([92, 70, 52], 0.08) },
+      { n: 'body', s: [8, 12, 6], p: [0, 24, 0], o: [0, -6, 0], mat: 'robe', paint: robePaint },
+      { n: 'robe', s: [8.6, 17, 6.6], p: [0, 24, 0], o: [0, -8.5, 0], mat: 'robe', paint: robePaint },
+      {
+        n: 'head', s: [8, 10, 8], p: [0, 24, 0], o: [0, 5, 0], anim: 'head', paint: P(V_SKIN, 0.07, {
+          pz: (x, y) => (y === 3 && x >= 1 && x <= 6 ? V_BROW : y === 4 && (x === 1 || x === 6) ? WH : y === 4 && (x === 2 || x === 5) ? [46, 140, 60]
+            : y === 8 && x >= 3 && x <= 4 ? V_SKIN_D : undefined),
+        }),
+      },
+      { n: 'nose', parent: 'head', s: [2, 4, 2], p: [0, 26, 5], paint: P(V_SKIN_D, 0.06) },
+      // folded arms
+      { n: 'arms', s: [8, 4, 4], p: [0, 18.5, 4], mat: 'robe', paint: robePaint },
+      { n: 'armL', s: [4, 8, 4], p: [-6, 23, 0], o: [0, -4, 0], r: [-0.8, 0, 0], mat: 'robe', paint: robePaint },
+      { n: 'armR', s: [4, 8, 4], p: [6, 23, 0], o: [0, -4, 0], r: [-0.8, 0, 0], mat: 'robe', paint: robePaint },
+    ],
+    drops: () => [],
+  },
+  iron_golem: {
+    name: '철 골렘', golem: true, heavy: true, noFall: true, w: 1.4, h: 2.7, eye: 2.3, hp: 100, speed: 0.6, chase: 1.9, stride: 1.6,
+    cause: '철 골렘에게 살해당했습니다',
+    parts: [
+      { n: 'legL', s: [6, 16, 5], p: [-4, 16, 0], o: [0, -8, 0], anim: 'legA', paint: ironPaint(false) },
+      { n: 'legR', s: [6, 16, 5], p: [4, 16, 0], o: [0, -8, 0], anim: 'legB', paint: ironPaint(false) },
+      { n: 'waist', s: [9, 5, 6], p: [0, 18.5, 0], paint: ironPaint(false) },
+      { n: 'body', s: [18, 12, 11], p: [0, 27, 0], paint: ironPaint(true) },
+      {
+        n: 'head', s: [8, 10, 8], p: [0, 33, 1.5], o: [0, 5, 0], anim: 'head', paint: P(IRON, 0.07, {
+          pz: (x, y) => (y === 3 ? IRON_D : y === 4 && (x === 1 || x === 2 || x === 5 || x === 6) ? (x === 2 || x === 5 ? [120, 24, 16] : [60, 40, 36]) : undefined),
+        }),
+      },
+      { n: 'nose', parent: 'head', s: [2, 4, 2], p: [0, 36, 6.5], paint: P(IRON_D, 0.06) },
+      { n: 'armL', s: [4, 30, 6], p: [-11, 31, 0], o: [0, -13, 0], anim: 'garm', side: 1, paint: ironPaint(true) },
+      { n: 'armR', s: [4, 30, 6], p: [11, 31, 0], o: [0, -13, 0], anim: 'garm', side: -1, paint: ironPaint(true) },
+    ],
+    drops: () => { const d = [[I.IRON_INGOT, rnd(3, 5)]], f = rnd(0, 2); if (f) d.push([B.FLOWER_RED, f]); return d; },
+  },
 };
 
 let GLOW_MAT = null, SHADOW_TEX = null, ARROW_GEO = null;
@@ -459,8 +513,12 @@ class Mob {
     this.eatT = 0;
     this.ambientT = 4 + Math.random() * 14;
     this.sheared = !!o.sheared;
-    this.color = o.color !== undefined ? o.color : (type === 'sheep' ? pickSheepColor() : 0);
+    // sheep: fleece colour; villager: profession
+    this.color = o.color !== undefined ? o.color : (type === 'sheep' ? pickSheepColor() : type === 'villager' ? rnd(0, 4) : 0);
+    this.home = o.home || null;   // villager: block inside its house
+    this.vc = o.vc || null;       // villager / golem: the village well [x, z]
     this.brightness = 1;
+    this.removed = false;
     this.buildModel();
   }
 
@@ -468,6 +526,7 @@ class Mob {
     const def = this.def;
     this.mat = new THREE.MeshBasicMaterial({ map: MobAtlas.tex, vertexColors: true, alphaTest: 0.5 });
     if (this.type === 'sheep') this.woolMat = new THREE.MeshBasicMaterial({ map: MobAtlas.tex, vertexColors: true, alphaTest: 0.5 });
+    if (this.type === 'villager') this.robeMat = new THREE.MeshBasicMaterial({ map: MobAtlas.tex, vertexColors: true, alphaTest: 0.5 });
     this.root = new THREE.Group();
     this.body = new THREE.Group();
     this.root.add(this.body);
@@ -481,7 +540,7 @@ class Mob {
       if (ps.r) pivot.rotation.set(ps.r[0], ps.r[1], ps.r[2]);
       pivot.userData.base = pivot.rotation.clone();
       pivot.userData.spec = ps;
-      const mat = ps.mat === 'wool' ? this.woolMat : ps.mat === 'glow' ? GLOW_MAT : this.mat;
+      const mat = ps.mat === 'wool' ? this.woolMat : ps.mat === 'robe' ? this.robeMat : ps.mat === 'glow' ? GLOW_MAT : this.mat;
       const mesh = new THREE.Mesh(ps.geo, mat);
       if (ps.o) mesh.position.set(ps.o[0] / 16, ps.o[1] / 16, ps.o[2] / 16);
       pivot.add(mesh);
@@ -522,36 +581,45 @@ class Mob {
   dispose() {
     const sc = this.game.scene;
     sc.remove(this.root); sc.remove(this.shadow);
+    this.removed = true;
     this.mat.dispose();
     if (this.woolMat) this.woolMat.dispose();
+    if (this.robeMat) this.robeMat.dispose();
     if (this.bowMat) { this.bowMat.dispose(); this.bowMesh.geometry.dispose(); }
     this.shadowMat.dispose(); this.shadow.geometry.dispose();
   }
 
   get alive() { return this.deathT < 0; }
   get eyeY() { return this.pos.y + this.def.eye; }
+  // a mob can be the target of another (zombies hunt villagers, the golem hunts monsters)
+  get targetable() { return this.alive && !this.removed; }
+  damage(n, cause, src, kb, opt) { return this.hurt(n, src, kb, false, opt && opt.by); }
 
   toJSON() {
     const r = v => Math.round(v * 100) / 100;
     const o = { t: this.type, x: r(this.pos.x), y: r(this.pos.y), z: r(this.pos.z), yaw: r(this.bodyYaw), hp: this.health };
     if (this.type === 'sheep') { o.color = this.color; if (this.sheared) o.sheared = 1; }
+    if (this.type === 'villager') o.color = this.color;
+    if (this.home) o.home = this.home;
+    if (this.vc) o.vc = this.vc;
     return o;
   }
 
   // ---------- physics ----------
   moveAxis(axis, d) {
     if (d === 0) return false;
-    const w = this.game.world, p = this.pos, hw = this.def.w / 2, H = this.def.h;
+    const w = this.game.world, p = this.pos, hw = this.def.w / 2, H = this.def.h, doors = !!this.def.opensDoors;
     p[axis] += d;
     const minX = Math.floor(p.x - hw), maxX = Math.floor(p.x + hw - 1e-7);
     const minY = Math.floor(p.y), maxY = Math.floor(p.y + H - 1e-7);
     const minZ = Math.floor(p.z - hw), maxZ = Math.floor(p.z + hw - 1e-7);
     let hit = false;
     for (let y = minY; y <= maxY; y++) for (let z = minZ; z <= maxZ; z++) for (let x = minX; x <= maxX; x++) {
-      if (!w.isSolid(x, y, z)) continue;
+      const top = w.solidTop(x, y, z, doors);
+      if (top < 0 || p.y >= top) continue;
       hit = true;
       if (axis === 'x') p.x = d > 0 ? Math.min(p.x, x - hw - 1e-4) : Math.max(p.x, x + 1 + hw + 1e-4);
-      else if (axis === 'y') p.y = d > 0 ? Math.min(p.y, y - H - 1e-4) : Math.max(p.y, y + 1 + 1e-4);
+      else if (axis === 'y') p.y = d > 0 ? Math.min(p.y, y - H - 1e-4) : Math.max(p.y, top + 1e-4);
       else p.z = d > 0 ? Math.min(p.z, z - hw - 1e-4) : Math.max(p.z, z + 1 + hw + 1e-4);
     }
     return hit;
@@ -607,7 +675,7 @@ class Mob {
     if (this.inWater || (def.climbs && this.collidedH)) this.fallPeak = null;
     else if (!this.onGround) { if (this.fallPeak === null || this.pos.y > this.fallPeak) this.fallPeak = this.pos.y; }
     if (this.onGround && !wasGround) {
-      if (this.fallPeak !== null) {
+      if (this.fallPeak !== null && !def.noFall) {
         const d = this.fallPeak - this.pos.y;
         if (d > 3.4) this.hurt(Math.floor(d - 3), null, 0, false);
       }
@@ -617,9 +685,11 @@ class Mob {
   }
 
   // ---------- damage ----------
-  hurt(dmg, src, kb, byPlayer) {
+  // byPlayer: true (this game's player) or a LAN friend; byMob: the mob that hit it
+  hurt(dmg, src, kb, byPlayer, byMob) {
     if (!this.alive || dmg <= 0) return false;
     if (this.mgr.remote) return this.game.net.hitMob(this, dmg, src, kb);
+    if (this.def.heavy) kb = 0;   // iron golems don't get knocked back
     if (this.invuln > 0) {
       // during the invulnerability window only a stronger hit counts (for the difference)
       if (dmg <= this.lastDmg) return false;
@@ -637,12 +707,18 @@ class Mob {
       if (this.onGround || this.inWater) this.vel.y = 5.5;
       this.onGround = false;
     }
+    const timid = this.def.animal || this.def.villager;
     if (byPlayer) {
       this.provoked = true;
       const attacker = byPlayer === true ? this.game.player : byPlayer;   // the local player or a LAN friend
-      if (this.def.hostile && attacker.targetable) this.target = attacker;
-      if (!this.def.hostile) { this.panicT = 5; this.panicTurn = 0; this.panicFrom = src ? { x: src.x, z: src.z } : null; this.eatT = 0; }
-    } else if (!this.def.hostile && (this.fire > 0 || this.inLava)) { this.panicT = Math.max(this.panicT, 3); }
+      if ((this.def.hostile || this.def.golem) && attacker.targetable) this.target = attacker;
+      if (timid) { this.panicT = 5; this.panicTurn = 0; this.panicFrom = src ? { x: src.x, z: src.z } : null; this.eatT = 0; this.path = null; }
+      // hurting a villager makes the village's iron golem angry
+      if (this.def.villager && attacker.targetable) this.mgr.alertGolems(this.pos, attacker);
+    } else if (byMob && byMob !== this && byMob.alive) {
+      if ((this.def.hostile || this.def.golem) && !(this.def.golem && byMob.def.golem)) this.target = byMob;
+      if (timid) { this.panicT = 4; this.panicTurn = 0; this.panicFrom = { x: byMob.pos.x, z: byMob.pos.z }; this.path = null; }
+    } else if (timid && (this.fire > 0 || this.inLava)) { this.panicT = Math.max(this.panicT, 3); }
     this.killedByPlayer = !!byPlayer;
     if (this.health <= 0) this.die(byPlayer);
     else Sound.mob(this.type, 'hurt', this.pos.x, this.pos.y + 1, this.pos.z);
@@ -697,7 +773,9 @@ class Mob {
 
   computePath(tx, ty, tz, maxNodes) {
     const p = this.pos;
-    this.path = findPath(this.game.world, Math.floor(p.x), Math.floor(p.y + 0.01), Math.floor(p.z), tx, ty, tz, this.H, maxNodes);
+    PF.doors = !!this.def.opensDoors;
+    try { this.path = findPath(this.game.world, Math.floor(p.x), Math.floor(p.y + 0.01), Math.floor(p.z), tx, ty, tz, this.H, maxNodes); }
+    finally { PF.doors = false; }
     this.pathI = 0; this.stuckT = 0;
     return !!this.path;
   }
@@ -732,8 +810,11 @@ class Mob {
     this.idleT = 2 + Math.random() * 7;
     if (Math.random() < 0.35) return;
     const w = this.game.world, bx = Math.floor(this.pos.x), by = Math.floor(this.pos.y + 0.01), bz = Math.floor(this.pos.z);
+    // villagers and golems stay around their village: when too far out, wander back towards the well
+    const vc = this.vc, back = vc && Math.max(Math.abs(vc[0] - bx), Math.abs(vc[1] - bz)) > 30;
     for (let t = 0; t < 6; t++) {
-      const tx = bx + rnd(-9, 9), tz = bz + rnd(-9, 9);
+      let tx = bx + rnd(-9, 9), tz = bz + rnd(-9, 9);
+      if (back) { const k = 9 / Math.max(1, Math.hypot(vc[0] - bx, vc[1] - bz)); tx = Math.round(bx + (vc[0] - bx) * k) + rnd(-3, 3); tz = Math.round(bz + (vc[1] - bz) * k) + rnd(-3, 3); }
       for (let dy = 3; dy >= -3; dy--) {
         const ty = by + dy;
         if (PF.standable(w, tx, ty, tz, this.H) && w.getBlock(tx, ty, tz) !== B.WATER) {
@@ -782,20 +863,7 @@ class Mob {
       if (this.eatT <= 0) this.finishEating();
       return;
     }
-    if (this.panicT > 0) {
-      this.panicT -= dt; this.panicTurn -= dt;
-      this.path = null;
-      if (this.panicTurn <= 0 || (this.collidedH && Math.random() < dt * 3)) {
-        this.panicTurn = 0.5 + Math.random() * 1.2;
-        let ang = Math.random() * Math.PI * 2;
-        if (this.panicFrom && Math.random() < 0.7) ang = Math.atan2(this.pos.x - this.panicFrom.x, this.pos.z - this.panicFrom.z) + (Math.random() - 0.5) * 1.6;
-        this.panicDir.x = Math.sin(ang); this.panicDir.z = Math.cos(ang);
-      }
-      if (this.dangerAhead(this.panicDir.x, this.panicDir.z)) { this.panicTurn = 0; this.moving = false; return; }
-      this.steer(this.panicDir.x, this.panicDir.z, def.panic);
-      this.lookYaw = this.bodyYaw; this.lookPitch = 0;
-      return;
-    }
+    if (this.panicT > 0) { this.panicStep(dt); return; }
     if (this.type === 'sheep' && this.onGround && !this.path && Math.random() < dt * (this.sheared ? 1 / 12 : 1 / 50)) {
       const bx = Math.floor(this.pos.x), by = Math.floor(this.pos.y + 0.01), bz = Math.floor(this.pos.z);
       const here = w.getBlock(bx, by, bz), below = w.getBlock(bx, by - 1, bz);
@@ -803,6 +871,90 @@ class Mob {
     }
     this.wander(dt, def.speed);
     this.idleLookAround(dt);
+  }
+
+  // run about (away from what hurt it, mostly) without walking off cliffs
+  panicStep(dt) {
+    this.panicT -= dt; this.panicTurn -= dt;
+    this.path = null;
+    if (this.panicTurn <= 0 || (this.collidedH && Math.random() < dt * 3)) {
+      this.panicTurn = 0.5 + Math.random() * 1.2;
+      let ang = Math.random() * Math.PI * 2;
+      if (this.panicFrom && Math.random() < 0.7) ang = Math.atan2(this.pos.x - this.panicFrom.x, this.pos.z - this.panicFrom.z) + (Math.random() - 0.5) * 1.6;
+      this.panicDir.x = Math.sin(ang); this.panicDir.z = Math.cos(ang);
+    }
+    if (this.dangerAhead(this.panicDir.x, this.panicDir.z)) { this.panicTurn = 0; this.moving = false; return; }
+    this.steer(this.panicDir.x, this.panicDir.z, this.def.panic);
+    this.lookYaw = this.bodyYaw; this.lookPitch = 0;
+  }
+
+  // villagers: wander the village by day, go home at night and in the rain, run from zombies
+  thinkVillager(dt) {
+    const g = this.game, mgr = this.mgr, def = this.def;
+    this.fearT = (this.fearT || 0) - dt;
+    if (this.fearT <= 0) {
+      this.fearT = 0.5;
+      const z = mgr.nearest(this.pos, m => m.type === 'zombie' && m.alive, 8);
+      if (z) { this.panicT = Math.max(this.panicT, 1.5); this.panicFrom = { x: z.pos.x, z: z.pos.z }; }
+    }
+    if (this.panicT > 0) { this.panicStep(dt); return; }
+    const h = this.home;
+    if (h && (mgr.dayFactor < 0.35 || g.weather.rain > 0.5)) {
+      const dx = h[0] + 0.5 - this.pos.x, dz = h[2] + 0.5 - this.pos.z, d = Math.hypot(dx, dz);
+      if (d < 1.2 && Math.abs(this.pos.y - h[1]) < 1.5) { this.path = null; this.idleLookAround(dt); return; }
+      if (d < 72) {
+        this.repathT -= dt;
+        if (!this.path && this.repathT <= 0) { this.repathT = 1.5 + Math.random() * 2; this.computePath(h[0], h[1], h[2], 1200); }
+        if (this.path) { this.followPath(dt, def.speed * 1.35); return; }
+      }
+    }
+    this.wander(dt, def.speed);
+    this.idleLookAround(dt);
+  }
+
+  // iron golems: guard the village, fight monsters and anyone who attacks them or a villager
+  thinkGolem(dt) {
+    const g = this.game, mgr = this.mgr, def = this.def;
+    let tg = this.target;
+    if (tg && (!tg.targetable || tg.pos.distanceTo(this.pos) > 28)) tg = this.target = null;
+    this.scanT = (this.scanT || 0) - dt;
+    if (!tg && this.scanT <= 0) {
+      this.scanT = 0.6;
+      tg = this.target = mgr.nearest(this.pos, m => m.def.hostile && m.alive, 16);
+    }
+    if (!tg) { this.wander(dt, def.speed); this.idleLookAround(dt); return; }
+    const dx = tg.pos.x - this.pos.x, dy = tg.pos.y - this.pos.y, dz = tg.pos.z - this.pos.z, hd = Math.hypot(dx, dz);
+    this.lookAt(tg.pos.x, tg.eyeY, tg.pos.z);
+    const reach = def.w / 2 + (tg.def ? tg.def.w : P_W) / 2 + 1.1;
+    this.repathT -= dt;
+    if (hd < reach - 0.4) this.path = null;
+    else if (this.repathT <= 0 || !this.path) {
+      this.repathT = 0.6 + Math.random() * 0.3;
+      this.computePath(Math.floor(tg.pos.x), Math.floor(tg.pos.y + 0.01), Math.floor(tg.pos.z), 600);
+    }
+    if (this.path) this.followPath(dt, def.chase);
+    else if (hd >= reach - 0.4) this.steer(dx, dz, def.chase);
+    if (this.attackCD <= 0 && hd < reach && dy > -2 && dy < def.h) {
+      this.attackCD = 1.25; this.swingT = 0.5;
+      // a heavy blow that throws the target into the air
+      const dmg = (7 + Math.random() * 14) * (tg.def ? 1 : [0.6, 0.6, 1, 1.5][mgr.difficulty]);
+      if (tg.def) { if (tg.hurt(dmg, this.pos, 2, false, this)) tg.vel.y = 9; }
+      else if (tg.damage(dmg, def.cause, this.pos, 3) && tg === g.player) tg.vel.y = 9;
+      Sound.mob('iron_golem', 'attack', this.pos.x, this.pos.y + 1.5, this.pos.z);
+    }
+  }
+
+  // walk through doors: open the one we're in (the manager closes it again once nobody stands in it)
+  openDoors() {
+    const w = this.game.world, y = Math.floor(this.pos.y + 0.01);
+    const ax = Math.floor(this.pos.x + this.moveDir.x * 0.6), az = Math.floor(this.pos.z + this.moveDir.z * 0.6);
+    for (const [x, z] of [[Math.floor(this.pos.x), Math.floor(this.pos.z)], [ax, az]]) {
+      const b = w.getBlock(x, y, z);
+      if (b > 0 && B_DOOR[b] && !BLOCKS[b].door.open && w.setDoor(x, y, z, true)) {
+        this.mgr.openedDoors.push({ x, y: BLOCKS[b].door.top ? y - 1 : y, z, t: 0 });
+        Sound.door(true, x + 0.5, y + 1, z + 0.5);
+      }
+    }
   }
 
   finishEating() {
@@ -819,6 +971,11 @@ class Mob {
     // chase the current target while it stays attackable, otherwise the nearest attackable player (LAN friends included)
     if (this.target && !this.target.targetable) this.target = null;
     let pl = this.target || g.nearestPlayer(this.pos, true);
+    // zombies also go after villagers
+    if (this.type === 'zombie' && !this.target) {
+      const v = mgr.nearest(this.pos, m => m.def.villager && m.alive, 16);
+      if (v && (!pl || v.pos.distanceToSquared(this.pos) < pl.pos.distanceToSquared(this.pos))) pl = v;
+    }
     const valid = !!pl && mgr.difficulty > 0;
     if (!pl) pl = g.player;
     const dx = pl.pos.x - this.pos.x, dy = pl.pos.y - this.pos.y, dz = pl.pos.z - this.pos.z;
@@ -864,7 +1021,7 @@ class Mob {
       this.attackCD = 1;
       this.swingT = 0.35;
       const dmg = def.damage[mgr.difficulty];
-      pl.damage(dmg, def.cause, this.pos, 5.5);
+      pl.damage(dmg, def.cause, this.pos, 5.5, { by: this });
     }
   }
 
@@ -910,7 +1067,8 @@ class Mob {
     const inacc = 14 - diff * 4;
     vx = vx / l + gauss() * 0.0075 * inacc; vy = vy / l + gauss() * 0.0075 * inacc; vz = vz / l + gauss() * 0.0075 * inacc;
     const sp = 32;
-    this.mgr.spawnArrow(x, y, z, vx * sp, vy * sp, vz * sp, false, 2 + diff * 0.11 + Math.random() * 0.25, false);
+    const a = this.mgr.spawnArrow(x, y, z, vx * sp, vy * sp, vz * sp, false, 2 + diff * 0.11 + Math.random() * 0.25, false);
+    if (a) a.shooter = this;
     this.swingT = 0.25;
     Sound.mob('skeleton', 'shoot', this.pos.x, this.pos.y + 1.5, this.pos.z);
   }
@@ -924,14 +1082,16 @@ class Mob {
       if (this.lavaT <= 0) { this.lavaT = 0.5; this.hurt(4, null, 0, false); }
     }
     if (this.inWater) this.fire = 0;
-    if (this.def.undead) {
+    const wet = g.weather.rain > 0.3;
+    if (this.def.undead || (wet && this.fire > 0)) {
       this.sunT -= dt;
       if (this.sunT <= 0) {
         this.sunT = 1;
-        if (mgr.dayFactor > 0.6 && !this.inWater) {
-          const l = g.world.getLight(Math.floor(this.pos.x), Math.floor(this.eyeY), Math.floor(this.pos.z));
-          if ((l >> 4) >= 15) this.fire = Math.max(this.fire, 8);
-        }
+        const l = g.world.getLight(Math.floor(this.pos.x), Math.floor(this.eyeY), Math.floor(this.pos.z));
+        const sky = (l >> 4) >= 15;
+        // the undead burn in sunlight, but not in the rain, which puts fires out
+        if (sky && wet) this.fire = 0;
+        else if (this.def.undead && sky && mgr.dayFactor > 0.6 && !this.inWater) this.fire = Math.max(this.fire, 8);
       }
     }
     if (this.fire > 0) {
@@ -963,8 +1123,13 @@ class Mob {
     this.moving = false;
     this.hazards(dt);
     if (!this.alive) return true;
-    if (this.def.hostile) this.thinkHostile(dt); else this.thinkPassive(dt);
+    const def = this.def;
+    if (def.hostile) this.thinkHostile(dt);
+    else if (def.golem) this.thinkGolem(dt);
+    else if (def.villager) this.thinkVillager(dt);
+    else this.thinkPassive(dt);
     if (this.inWater && this.moving) this.wantJump = true;
+    if (def.opensDoors && this.moving) this.openDoors();
     this.physics(dt);
     // body faces where it walks; head looks around within limits
     if (this.moving) this.bodyYaw += angleDiff(this.bodyYaw, Math.atan2(this.moveDir.x, this.moveDir.z)) * Math.min(1, dt * 7);
@@ -1015,6 +1180,11 @@ class Mob {
           pv.rotation.z = b.z + s.side * Math.max(0, Math.cos(ph)) * 0.3 * this.walkAmt;
           break;
         }
+        case 'garm':
+          // iron golem: both arms swing up together for a blow, otherwise sway against the legs
+          if (this.swingT > 0) pv.rotation.x = -Math.sin((1 - this.swingT / 0.5) * Math.PI) * 1.9;
+          else pv.rotation.x = s.side * sw * 0.55;
+          break;
       }
     }
     this.root.position.copy(this.pos);
@@ -1034,6 +1204,10 @@ class Mob {
     if (this.woolMat) {
       const c = WOOL_COLORS[this.color].rgb;
       this.woolMat.color.setRGB(c[0] / 240 * gR, c[1] / 240 * gG, c[2] / 240 * gB);
+    }
+    if (this.robeMat) {
+      const c = (VILLAGER_JOBS[this.color] || VILLAGER_JOBS[0]).rgb;
+      this.robeMat.color.setRGB(c[0] / 226 * gR, c[1] / 226 * gG, c[2] / 226 * gB);
     }
     if (this.bowMat) this.bowMat.color.setRGB(gR, gG, gB);
     // shadow on the ground below
@@ -1056,7 +1230,7 @@ class Arrow {
     this.pos = new THREE.Vector3(x, y, z);
     this.vel = new THREE.Vector3(vx, vy, vz);
     this.fromPlayer = fromPlayer; this.base = base; this.crit = crit;
-    this.pickup = fromPlayer && (owner ? owner.mode : this.game.mode) !== 'creative';
+    this.pickup = fromPlayer && (owner ? owner.mode : this.game.mode) === 'survival';
     this.stuck = false; this.life = 0;
     this.mat = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.mesh = new THREE.Mesh(ARROW_GEO, this.mat);
@@ -1081,7 +1255,7 @@ class Arrow {
         const near = pl => Math.abs(pl.pos.x - this.pos.x) < 1 && Math.abs(pl.pos.z - this.pos.z) < 1 &&
           this.pos.y > pl.pos.y - 0.5 && this.pos.y < pl.pos.y + 2.3;
         const pl = g.player;
-        if (g.state !== 'dead' && near(pl) && g.inventory.add(I.ARROW, 1) === 0) { Sound.pop(); return false; }
+        if (g.state !== 'dead' && g.mode !== 'spectator' && near(pl) && g.inventory.add(I.ARROW, 1) === 0) { Sound.pop(); return false; }
         if (g.net && g.net.isHost) for (const rp of g.net.remotes.values()) {
           if (rp.canTake(I.ARROW) && near(rp)) { g.net.give(rp, { id: I.ARROW, count: 1 }); return false; }
         }
@@ -1107,6 +1281,16 @@ class Arrow {
           if (!pl.targetable) continue;
           if (Math.abs(nx - pl.pos.x) < 0.38 && Math.abs(nz - pl.pos.z) < 0.38 && ny > pl.pos.y - 0.05 && ny < pl.pos.y + 1.85) {
             pl.damage(dmg, MOB_DEFS.skeleton.cause, { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, 3.5);
+            Sound.arrowHit(nx, ny, nz);
+            return false;
+          }
+        }
+        // monsters' arrows also hit villagers and iron golems
+        for (const m of this.mgr.mobs) {
+          if (!m.alive || !(m.def.villager || m.def.golem)) continue;
+          const hw = m.def.w / 2 + 0.1;
+          if (Math.abs(nx - m.pos.x) < hw && Math.abs(nz - m.pos.z) < hw && ny > m.pos.y - 0.1 && ny < m.pos.y + m.def.h + 0.1) {
+            m.hurt(dmg, { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, 3, false, this.shooter);
             Sound.arrowHit(nx, ny, nz);
             return false;
           }
@@ -1146,11 +1330,13 @@ class MobManager {
     this.arrows = [];
     this.stored = new Map();     // chunk key -> saved passive mobs waiting for their chunk to load
     this.spawned = new Set();    // chunk keys that already had their initial animals
+    this.vspawned = new Set();   // chunk keys whose villagers / iron golem were made (kept apart: older saves had no villages)
     this.spawnT = 0; this.passiveT = 8;
     this.dayFactor = 1;
     // LAN client: mobs are copies of the host's, moved by its snapshots (no AI or spawning here)
     this.remote = !!(game.net && game.net.isClient);
     this.byNid = new Map();
+    this.openedDoors = [];
   }
 
   get difficulty() { return this.game.difficulty; }
@@ -1177,10 +1363,40 @@ class MobManager {
 
   count(hostile) { let n = 0; for (const m of this.mobs) if (!!m.def.hostile === hostile) n++; return n; }
 
+  // nearest living mob matching `filter` within maxD
+  nearest(pos, filter, maxD) {
+    let best = null, bd = maxD * maxD;
+    for (const m of this.mobs) {
+      if (!m.alive || !filter(m)) continue;
+      const d = m.pos.distanceToSquared(pos);
+      if (d < bd) { bd = d; best = m; }
+    }
+    return best;
+  }
+
+  // someone hurt a villager: nearby iron golems go after them
+  alertGolems(pos, attacker) {
+    for (const m of this.mobs) if (m.def.golem && m.alive && m.pos.distanceTo(pos) < 24) m.target = attacker;
+  }
+
+  // a spawn egg (or a command) made a mob here
+  spawnMob(type, x, y, z) {
+    if (!MOB_DEFS[type]) return null;
+    if (this.remote) { this.game.net.send({ t: 'egg', type, x, y, z }); return null; }
+    const m = this.add(type, x, y, z, { yaw: Math.random() * Math.PI * 2 });
+    if (MOB_DEFS[type].hostile) m.provoked = true;
+    return m;
+  }
+
   // ---------- chunk hooks ----------
   onChunkGenerated(c) {
     if (this.remote) return;
     const key = c.key;
+    // villagers and the iron golem of a village built here
+    if (!this.vspawned.has(key)) {
+      this.vspawned.add(key);
+      for (const s of this.game.world.villages.spawnsIn(c.cx, c.cz)) this.add(s.type, s.x, s.y, s.z, Object.assign({}, s.o));
+    }
     const saved = this.stored.get(key);
     if (saved) {
       this.stored.delete(key);
@@ -1278,7 +1494,7 @@ class MobManager {
     const g = this.game, players = g.allPlayers();
     const p = players[Math.floor(Math.random() * players.length)].pos;
     let near = 0;
-    for (const m of this.mobs) if (!m.def.hostile && m.pos.distanceTo(p) < 96) near++;
+    for (const m of this.mobs) if (m.def.animal && m.pos.distanceTo(p) < 96) near++;
     if (near >= PASSIVE_CAP) return;
     for (let a = 0; a < 10; a++) {
       const s = this.findSpawnSpot(32, 72, true, p);
@@ -1358,6 +1574,23 @@ class MobManager {
     for (let i = this.arrows.length - 1; i >= 0; i--) {
       if (!this.arrows[i].update(dt)) { this.arrows[i].dispose(); this.arrows.splice(i, 1); }
     }
+    this.closeDoors(dt);
+  }
+
+  // doors villagers opened swing shut once nobody is standing in them
+  closeDoors(dt) {
+    const w = this.game.world, D = this.openedDoors;
+    for (let i = D.length - 1; i >= 0; i--) {
+      const d = D[i];
+      d.t += dt;
+      if (d.t < 1.2) continue;
+      const busy = this.intersectsBlock(d.x, d.y, d.z) || this.intersectsBlock(d.x, d.y + 1, d.z) ||
+        this.game.allPlayers().some(p => p.intersectsBlock(d.x, d.y, d.z) || p.intersectsBlock(d.x, d.y + 1, d.z));
+      if (busy && d.t < 20) continue;
+      const b = w.getBlock(d.x, d.y, d.z);
+      if (b > 0 && B_DOOR[b] && BLOCKS[b].door.open && w.setDoor(d.x, d.y, d.z, false)) Sound.door(false, d.x + 0.5, d.y + 1, d.z + 0.5);
+      D.splice(i, 1);
+    }
   }
 
   // keep mobs (and the player) from overlapping
@@ -1378,8 +1611,8 @@ class MobManager {
         a.moveBox(-nx * push, 0, -nz * push);
         b.moveBox(nx * push, 0, nz * push);
       }
-      // player
-      if (this.game.state === 'dead') continue;
+      // player (spectators pass through everything)
+      if (this.game.state === 'dead' || this.game.mode === 'spectator') continue;
       const r = (a.def.w + P_W) / 2;
       const dx = pl.pos.x - a.pos.x, dz = pl.pos.z - a.pos.z;
       if (Math.abs(dx) >= r || Math.abs(dz) >= r) continue;
@@ -1398,13 +1631,15 @@ class MobManager {
       const k = ckey(Math.floor(m.pos.x) >> 4, Math.floor(m.pos.z) >> 4);
       (stored[k] || (stored[k] = [])).push(m.toJSON());
     }
-    return { stored, spawned: [...this.spawned].map(k => k.toString(36)).join(',') };
+    const keys = set => [...set].map(k => k.toString(36)).join(',');
+    return { stored, spawned: keys(this.spawned), vspawned: keys(this.vspawned) };
   }
 
   deserialize(o) {
     if (!o) return;
     if (o.stored) for (const k in o.stored) this.stored.set(+k, o.stored[k]);
     if (o.spawned) for (const s of o.spawned.split(',')) if (s) this.spawned.add(parseInt(s, 36));
+    if (o.vspawned) for (const s of o.vspawned.split(',')) if (s) this.vspawned.add(parseInt(s, 36));
   }
 
   // ---------- LAN client: mirror the host's mobs ----------
@@ -1430,7 +1665,7 @@ class MobManager {
       m.aiming = !!(fl & 8);
       const sh = !!(fl & 16);
       if (sh !== m.sheared) { m.sheared = sh; m.updateWool(); }
-      if ((fl & 32) && !m.swingFlag) m.swingT = m.type === 'zombie' ? 0.35 : 0.25;
+      if ((fl & 32) && !m.swingFlag) m.swingT = m.type === 'zombie' ? 0.35 : m.type === 'iron_golem' ? 0.5 : 0.25;
       m.swingFlag = !!(fl & 32);
       m.inWater = !!(fl & 64);
       if (dT >= 0 && m.deathT < 0) { m.deathT = dT; m.health = 0; }

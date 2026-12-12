@@ -1,7 +1,7 @@
 'use strict';
 // ===== Sky dome, sun, moon, stars, clouds, day/night colours =====
 
-const DAY_LENGTH = 1200; // seconds per full day
+const DAY_LENGTH = 600; // seconds per full day (10 minutes)
 
 class Sky {
   constructor(scene) {
@@ -72,7 +72,21 @@ class Sky {
     this.cloudTex.magFilter = THREE.NearestFilter; this.cloudTex.minFilter = THREE.NearestFilter;
     this.cloudSize = 2048;
     this.cloudTex.repeat.set(this.cloudSize / (64 * 12), this.cloudSize / (64 * 12));
-    this.cloudMat = new THREE.MeshBasicMaterial({ map: this.cloudTex, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, fog: true });
+    // clouds fade with their own, much longer fog than the land
+    this.cloudMat = new THREE.ShaderMaterial({
+      uniforms: {
+        map: { value: this.cloudTex }, uvTransform: { value: new THREE.Matrix3() }, color: { value: new THREE.Color(1, 1, 1) },
+        opacity: { value: 0.82 }, fogColor: { value: new THREE.Color() }, fogNear: { value: 100 }, fogFar: { value: 300 },
+      },
+      vertexShader: `uniform mat3 uvTransform; varying vec2 vUv; varying float vDist;
+        void main(){ vUv = (uvTransform * vec3(uv, 1.0)).xy; vec4 mv = modelViewMatrix * vec4(position, 1.0); vDist = length(mv.xyz); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `uniform sampler2D map; uniform vec3 color; uniform float opacity; uniform vec3 fogColor; uniform float fogNear; uniform float fogFar;
+        varying vec2 vUv; varying float vDist;
+        void main(){ vec4 t = texture2D(map, vUv); if (t.a < 0.5) discard; float f = smoothstep(fogNear, fogFar, vDist);
+          gl_FragColor = vec4(mix(color, fogColor, f), opacity * (1.0 - f * f)); }`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+    this.cloudMat.color = this.cloudMat.uniforms.color.value;
     this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(this.cloudSize, this.cloudSize), this.cloudMat);
     this.clouds.rotation.x = -Math.PI / 2;
     this.clouds.renderOrder = 5;
@@ -129,21 +143,32 @@ class Sky {
   }
 
   // t in [0,1): 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight
-  update(t, camPos, dt, renderDist, underwater) {
+  // wx: weather levels { rain, thunder, flash } (0..1)
+  update(t, camPos, dt, renderDist, underwater, wx) {
+    const rain = wx ? wx.rain : 0, thunder = wx ? wx.thunder : 0, flash = wx ? wx.flash : 0;
     const ang = t * Math.PI * 2;
     const s = Math.sin(ang);
     const sunDir = new THREE.Vector3(Math.cos(ang), s, 0.25).normalize();
     this.group.position.copy(camPos);
 
-    const day = smoothstep(-0.22, 0.25, s);
-    this.daylight = 0.18 + day * 0.82;
-    const dusk = Math.max(0, 1 - Math.abs(s) / 0.32) * (1 - 0.0);
+    // rain dims the day; a thunderstorm darkens it enough for monsters to come out
+    const day = smoothstep(-0.22, 0.25, s) * (1 - 0.25 * rain - 0.5 * thunder);
+    this.daylight = Math.max(0.18 + day * 0.82, flash * 0.95);
+    const dusk = Math.max(0, 1 - Math.abs(s) / 0.32) * (1 - rain);
 
     const dayTop = new THREE.Color(0x5b93f0), dayHor = new THREE.Color(0xb4d2ff);
     const nightTop = new THREE.Color(0x03050f), nightHor = new THREE.Color(0x0d1428);
     const duskHor = new THREE.Color(0xf09060);
     this.zenith.copy(nightTop).lerp(dayTop, day);
     this.horizon.copy(nightHor).lerp(dayHor, day).lerp(duskHor, dusk * 0.55);
+    if (rain > 0) {
+      // overcast: colours wash out to grey
+      for (const c of [this.zenith, this.horizon]) {
+        const g = (c.r * 0.3 + c.g * 0.59 + c.b * 0.11) * (1 - 0.25 * thunder);
+        c.lerp(new THREE.Color(g, g, g * 1.05), rain * 0.8);
+      }
+    }
+    if (flash > 0) { this.zenith.lerp(new THREE.Color(0.85, 0.88, 1), flash * 0.7); this.horizon.lerp(new THREE.Color(0.9, 0.92, 1), flash * 0.7); }
 
     const u = this.domeMat.uniforms;
     u.top.value.copy(this.zenith);
@@ -156,22 +181,30 @@ class Sky {
     this.sun.lookAt(camPos);
     this.moon.position.copy(sunDir).multiplyScalar(-250);
     this.moon.lookAt(camPos);
-    this.sun.visible = sunDir.y > -0.2;
-    this.moon.visible = sunDir.y < 0.2;
+    this.sun.visible = sunDir.y > -0.2 && rain < 0.95;
+    this.moon.visible = sunDir.y < 0.2 && rain < 0.95;
+    this.sun.material.opacity = this.moon.material.opacity = 1 - rain;
 
-    this.starMat.opacity = Math.max(0, 1 - day * 1.6) * 0.9;
+    this.starMat.opacity = Math.max(0, 1 - day * 1.6) * 0.9 * (1 - rain);
     this.stars.rotation.z = ang;
 
-    // clouds follow the camera, texture scrolls with wind
-    this.cloudOffset += dt * 1.2;
+    // clouds follow the camera, texture scrolls with wind (faster in a storm)
+    this.cloudOffset += dt * (1.2 + rain * 2);
     const cs = 64 * 12;
     const cx = Math.floor(camPos.x / cs) * cs, cz = Math.floor(camPos.z / cs) * cs;
     this.clouds.position.set(cx, 130, cz);
     this.cloudTex.offset.set(this.cloudOffset / cs, 0);
-    const cl = 0.25 + day * 0.75;
+    this.cloudTex.updateMatrix();
+    const cu = this.cloudMat.uniforms;
+    cu.uvTransform.value.copy(this.cloudTex.matrix);
+    const cl = (0.25 + day * 0.75) * (1 - rain * 0.45);
     this.cloudMat.color.setRGB(cl, cl, cl * 1.02);
+    cu.opacity.value = 0.82 + rain * 0.13;
     this.clouds.visible = !!this.showClouds;
 
     this.fogColor = underwater ? new THREE.Color(0x14306a).multiplyScalar(0.4 + this.daylight * 0.6) : this.horizon.clone();
+    cu.fogColor.value.copy(this.fogColor);
+    cu.fogNear.value = renderDist * CS * 0.9;
+    cu.fogFar.value = renderDist * CS * 2.6;
   }
 }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>큐브 프론티어 - Cube Frontier</title>
   <link rel="icon" href="data:,">
-  <meta name="claude:search" content="A browser 3D voxel sandbox game with block building, mining, crafting and survival. Players explore an endless procedurally generated world of plains, forests, mountains, oceans, rivers, beaches and caves, in survival or creative mode. Pixel-style textures and UI with a hotbar, health and hunger bars, day and night cycle and clouds. Similar to block-building sandbox games.">
+  <meta name="claude:search" content="A browser 3D voxel sandbox game with block building, mining, crafting and survival. Players explore an endless procedurally generated world of plains, forests, mountains, oceans, rivers, beaches and caves, with villages of villagers and iron golems, in survival, creative or spectator mode. Pixel-style textures and UI with a hotbar, health, armor and hunger bars, armor, farming, spawn eggs, a day and night cycle, rain, snow and thunderstorms. Similar to block-building sandbox games.">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -24,7 +24,10 @@
     <div id="item-name"></div>
     <div id="bottom-hud">
       <div id="status-row">
-        <div id="hearts" class="icon-row"></div>
+        <div class="left-col">
+          <div id="armor-bar" class="icon-row"></div>
+          <div id="hearts" class="icon-row"></div>
+        </div>
         <div class="right-col">
           <div id="bubbles" class="icon-row rtl"></div>
           <div id="hunger" class="icon-row rtl"></div>
@@ -150,7 +153,10 @@
         <tr><td>E</td><td>인벤토리 / 제작</td></tr>
         <tr><td>Q</td><td>들고 있는 아이템 버리기</td></tr>
         <tr><td>Space 두 번 / F</td><td>(크리에이티브) 비행 켜기/끄기</td></tr>
-        <tr><td>T / Enter</td><td>채팅 (멀티플레이)</td></tr>
+        <tr><td>G</td><td>게임 모드 바꾸기: 서바이벌 → 크리에이티브 → 관전</td></tr>
+        <tr><td>우클릭 (갑옷 / 스폰 알)</td><td>갑옷 입기 / 블록 위에 몹 소환</td></tr>
+        <tr><td>우클릭 (괭이 / 씨앗)</td><td>잔디·흙을 경작지로 / 경작지에 심기</td></tr>
+        <tr><td>T / Enter</td><td>채팅 · 명령어 (/help, /locate village, /weather, /time set)</td></tr>
         <tr><td>F3</td><td>디버그 정보</td></tr>
         <tr><td>ESC</td><td>일시정지 메뉴</td></tr>
       </table>
@@ -217,6 +223,7 @@
       </div>
       <div class="inv-right">
         <div id="container-area"></div>
+        <div class="armor-row"><div class="inv-title">갑옷</div><div id="inv-armor" class="slot-grid armor"></div><span id="armor-points"></span></div>
         <div class="inv-title">인벤토리</div>
         <div id="inv-main" class="slot-grid"></div>
         <div class="inv-gap"></div>
@@ -247,6 +254,7 @@
   <script src="js/noise.js"></script>
   <script src="js/blocks.js"></script>
   <script src="js/world.js"></script>
+  <script src="js/village.js"></script>
   <script src="js/mesher.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/sky.js"></script>
@@ -257,6 +265,7 @@
   <script src="js/explosion.js"></script>
   <script src="vendor/peerjs.min.js"></script>
   <script src="js/net.js"></script>
+  <script src="js/weather.js"></script>
   <script src="js/hand.js"></script>
   <script src="js/save.js"></script>
   <script src="js/ui.js"></script>

@@ -4,6 +4,13 @@
 const P_W = 0.6, P_H = 1.8, P_EYE = 1.62;
 const GRAVITY = 28, JUMP_V = 8.6;
 const WALK = 4.3, SPRINT = 5.9, FLY = 10.9, FLY_SPRINT = 21;
+const RAW = { raw: true };
+
+// damage after armour, with the original's formula (toughness helps against big hits)
+function armorReduce(dmg, points, tough) {
+  if (points <= 0) return dmg;
+  return dmg * (1 - Math.min(20, Math.max(points / 5, points - (4 * dmg) / (tough + 8))) / 25);
+}
 
 class Player {
   constructor(game) {
@@ -30,7 +37,7 @@ class Player {
   get eyeY() { return this.pos.y + P_EYE; }
   get mode() { return this.game.mode; }
   // can monsters attack this player? (same check is used for LAN friends)
-  get targetable() { return this.game.mode !== 'creative' && this.game.state !== 'dead' && this.health > 0; }
+  get targetable() { return this.game.mode === 'survival' && this.game.state !== 'dead' && this.health > 0; }
 
   intersectsBlock(x, y, z) {
     const hw = P_W / 2;
@@ -49,13 +56,31 @@ class Player {
     const minZ = Math.floor(p.z - hw), maxZ = Math.floor(p.z + hw - 1e-7);
     let hit = false;
     for (let y = minY; y <= maxY; y++) for (let z = minZ; z <= maxZ; z++) for (let x = minX; x <= maxX; x++) {
-      if (!w.isSolid(x, y, z)) continue;
+      const top = w.solidTop(x, y, z);
+      if (top < 0 || p.y >= top) continue;
       hit = true;
       if (axis === 'x') p.x = d > 0 ? Math.min(p.x, x - hw - 1e-4) : Math.max(p.x, x + 1 + hw + 1e-4);
-      else if (axis === 'y') p.y = d > 0 ? Math.min(p.y, y - P_H - 1e-4) : Math.max(p.y, y + 1 + 1e-4);
+      else if (axis === 'y') p.y = d > 0 ? Math.min(p.y, y - P_H - 1e-4) : Math.max(p.y, top + 1e-4);
       else p.z = d > 0 ? Math.min(p.z, z - hw - 1e-4) : Math.max(p.z, z + 1 + hw + 1e-4);
     }
     return hit;
+  }
+
+  // is the body inside a solid block? (after leaving spectator mode)
+  stuck() {
+    const w = this.game.world, p = this.pos, hw = P_W / 2;
+    for (let y = Math.floor(p.y); y <= Math.floor(p.y + P_H - 1e-7); y++)
+      for (let z = Math.floor(p.z - hw); z <= Math.floor(p.z + hw - 1e-7); z++)
+        for (let x = Math.floor(p.x - hw); x <= Math.floor(p.x + hw - 1e-7); x++) {
+          const top = w.solidTop(x, y, z);
+          if (top >= 0 && p.y < top) return true;
+        }
+    return false;
+  }
+
+  // move up out of any block the body is in
+  unstick() {
+    for (let i = 0; i < CH && this.stuck() && this.pos.y < CH; i++) this.pos.y = Math.floor(this.pos.y) + 1;
   }
 
   move(dx, dy, dz) {
@@ -89,7 +114,9 @@ class Player {
 
   update(dt, input) {
     const g = this.game;
-    const creative = g.mode === 'creative';
+    const creative = g.mode !== 'survival';   // creative and spectator: no hunger, no damage
+    const spectator = g.mode === 'spectator';
+    if (spectator) this.flying = true;
     this.updateEnv();
 
     // --- horizontal input ---
@@ -139,16 +166,21 @@ class Player {
 
     const ox = this.pos.x, oz = this.pos.z;
     const wasGround = this.onGround;
-    this.onGround = this.move(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);
+    if (spectator) {
+      // flies through blocks
+      this.pos.x += this.vel.x * dt; this.pos.y += this.vel.y * dt; this.pos.z += this.vel.z * dt;
+      this.pos.y = clamp(this.pos.y, -10, CH + 40);
+      this.onGround = false; this.collidedH = false;
+    } else this.onGround = this.move(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);
     if (this.flying && this.onGround && !creative) this.flying = false;
-    if (this.flying && this.onGround && input.down) this.flying = false;
+    if (this.flying && this.onGround && input.down && !spectator) this.flying = false;
 
     // --- footsteps / exhaustion ---
     const moved = Math.hypot(this.pos.x - ox, this.pos.z - oz);
     if (this.onGround) {
       this.walkDist += moved;
       this.stepAcc += moved;
-      if (this.stepAcc > 2.1) {
+      if (this.stepAcc > 2.1 && !spectator) {
         this.stepAcc = 0;
         const below = g.world.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y - 0.2), Math.floor(this.pos.z));
         if (below > 0) Sound.step(BLOCKS[below] ? BLOCKS[below].mat : 'stone');
@@ -162,22 +194,22 @@ class Player {
     if (this.onGround && !wasGround) {
       if (this.fallPeak !== null) {
         const d = this.fallPeak - this.pos.y;
-        if (d > 3.4) this.damage(Math.floor(d - 3), '높은 곳에서 떨어졌습니다');
+        if (d > 3.4) this.damage(Math.floor(d - 3), '높은 곳에서 떨어졌습니다', null, 0, RAW);
         if (d > 1.2) Sound.step('stone', 1.4);
       }
       this.fallPeak = null;
     }
-    if (this.pos.y < -20) this.damage(100, '세계 밖으로 떨어졌습니다');
+    if (this.pos.y < -20) this.damage(100, '세계 밖으로 떨어졌습니다', null, 0, RAW);
 
     this.updateStats(dt);
   }
 
-  addExhaustion(v) { if (this.game.mode !== 'creative') this.exhaustion += v; }
+  addExhaustion(v) { if (this.game.mode === 'survival') this.exhaustion += v; }
 
   updateStats(dt) {
     if (this.hurtTime > 0) this.hurtTime -= dt;
     if (this.invuln > 0) this.invuln -= dt;
-    if (this.game.mode === 'creative') { this.health = 20; this.hunger = 20; this.air = 15; this.effects = {}; return; }
+    if (this.game.mode !== 'survival') { this.health = 20; this.hunger = 20; this.air = 15; this.effects = {}; return; }
     const T = this.timers, E = this.effects;
     const diff = this.game.difficulty;
     // status effects
@@ -206,14 +238,14 @@ class Player {
       T.starve += dt;
       // starvation stops at 10 HP on easy, 1 HP on normal, and can kill on hard
       const floor = diff === 1 ? 10 : diff === 2 ? 1 : 0;
-      if (T.starve >= 4) { T.starve = 0; if (this.health > floor) this.damage(1, '굶주렸습니다'); }
+      if (T.starve >= 4) { T.starve = 0; if (this.health > floor) this.damage(1, '굶주렸습니다', null, 0, RAW); }
     } else T.starve = 0;
     if (this.headInWater) {
       this.air -= dt;
       if (this.air <= 0) {
         this.air = 0;
         T.drown += dt;
-        if (T.drown >= 1) { T.drown = 0; this.damage(2, '익사했습니다'); }
+        if (T.drown >= 1) { T.drown = 0; this.damage(2, '익사했습니다', null, 0, RAW); }
       }
     } else { this.air = Math.min(15, this.air + dt * 6); T.drown = 0; }
     if (this.inLava) {
@@ -223,9 +255,15 @@ class Player {
   }
 
   // src: {x,z} of the attacker for knockback, kb: knockback speed
-  damage(n, cause, src, kb) {
-    if (this.game.mode === 'creative' || n <= 0 || this.health <= 0) return false;
+  // opt.raw: armour doesn't help (falling, drowning, starving, the void)
+  damage(n, cause, src, kb, opt) {
+    if (this.game.mode !== 'survival' || n <= 0 || this.health <= 0) return false;
     if (this.invuln > 0 && n < 100) return false;
+    if (!(opt && opt.raw)) {
+      const inv = this.game.inventory, broke = inv.damageArmor(n);
+      n = armorReduce(n, inv.armorPoints(), inv.armorToughness());
+      if (broke.length) { Sound.break('metal'); this.game.ui.toast(`${broke.join(', ')}이(가) 부서졌습니다!`); }
+    }
     this.health = Math.max(0, this.health - n);
     if (this.health > 0 && this.health < 0.5) this.health = 0.5;
     if (src) {

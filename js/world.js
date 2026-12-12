@@ -20,6 +20,7 @@ class Chunk {
     this.meshed = false;
     this.meshOpaque = null;
     this.meshTrans = null;
+    this.crops = new Set();   // block indices of crops (they grow over time)
   }
 }
 
@@ -40,6 +41,7 @@ class World {
     this.mods = mods || new Map();   // "cx,cz" -> Map(idx -> id)
     this.urgent = new Set();         // chunks to remesh ASAP
     this._last = null;
+    this.villages = new VillageGen(this);
   }
 
   getChunk(cx, cz) {
@@ -85,6 +87,7 @@ class World {
     if (!m) { m = new Map(); this.mods.set(sk, m); }
     m.set(i, id);
     if (id !== B.AIR && y > c.maxY) c.maxY = y;
+    if (id > 0 && BLOCKS[id].crop) c.crops.add(i);
     c.dirty = true; c.lightStale = true;
     this.urgent.add(c);
     // neighbours: faces on borders need a fast update, light changes a lazy one
@@ -110,6 +113,28 @@ class World {
     if (!m) { m = new Map(); this.mods.set(sk, m); }
     m.set(bidx(x & 15, y, z & 15), id);
     return true;
+  }
+
+  // open or close the door at (x,y,z) (either half). Returns false if there is no door there.
+  setDoor(x, y, z, open) {
+    let b = this.getBlock(x, y, z);
+    if (b <= 0 || !B_DOOR[b]) return false;
+    if (BLOCKS[b].door.top) { y--; b = this.getBlock(x, y, z); if (b <= 0 || !B_DOOR[b]) return false; }
+    const d = BLOCKS[b], f = d.facing;
+    if (open === undefined) open = !d.door.open;
+    if (!!d.door.open === !!open) return true;
+    this.setBlock(x, y, z, doorId(f, open, false));
+    if (B_DOOR[this.getBlock(x, y + 1, z)]) this.setBlock(x, y + 1, z, doorId(f, open, true));
+    return true;
+  }
+
+  // collision: is the cell solid, and how high is its top (1 for full blocks, 0.5 for slabs)?
+  // Unloaded space counts as solid. `doors`: closed doors count as open (villagers walk through them).
+  solidTop(x, y, z, doors) {
+    const b = this.getBlock(x, y, z);
+    if (b < 0) return y + 1;
+    if (!B_SOLID[b] || (doors && B_DOOR[b])) return -1;
+    return y + B_COLH[b] / 16;
   }
 
   // ----- terrain -----
@@ -140,7 +165,7 @@ class World {
     if (c.h > 94) return '설산';
     if (c.mount > 0.45) return '산';
     if (c.forest > 0.12) return '숲';
-    return '평원';
+    return this.villages.at(x, z) ? '평원 (마을)' : '평원';
   }
 
   generate(chunk) {
@@ -207,10 +232,11 @@ class World {
     vein(B.GOLD_ORE, 3, 6, 3, 32);
     vein(B.DIAMOND_ORE, 2, 5, 2, 16);
 
-    // --- trees ---
+    // --- trees (none where a village stands) ---
+    const villages = this.villages.near(chunk.cx, chunk.cz);
     const ci = infos[8 * 16 + 8];
     const density = ci.forest > 0.12 ? 7 + ci.forest * 8 : ci.forest > -0.08 ? 1.2 : 0.25;
-    const attempts = Math.floor(density) + (rng() < density % 1 ? 1 : 0);
+    const attempts = villages.length ? 0 : Math.floor(density) + (rng() < density % 1 ? 1 : 0);
     for (let t = 0; t < attempts; t++) {
       const x = 2 + (rng() * 12 | 0), z = 2 + (rng() * 12 | 0);
       const h = heights[z * 16 + x];
@@ -250,9 +276,20 @@ class World {
       if (id) b[bidx(x, h + 1, z)] = id;
     }
 
+    // --- villages ---
+    if (villages.length) {
+      const top = this.villages.build(chunk, villages);
+      if (top > maxY) maxY = top;
+    }
+
     // --- player modifications ---
     const m = this.mods.get(chunk.cx + ',' + chunk.cz);
-    if (m) for (const [i, id] of m) { b[i] = id; const y = i >> 8; if (id && y > maxY) maxY = y; }
+    if (m) for (const [i, id] of m) {
+      b[i] = id;
+      const y = i >> 8;
+      if (id && y > maxY) maxY = y;
+      if (id > 0 && BLOCKS[id] && BLOCKS[id].crop) chunk.crops.add(i);
+    }
 
     chunk.maxY = Math.min(CH - 1, maxY + 1);
   }

@@ -9,7 +9,14 @@ const B = {
   IRON_BLOCK: 30, GOLD_BLOCK: 31, DIAMOND_BLOCK: 32, STONE_BRICKS: 33,
   WOOL_WHITE: 34, WOOL_LGRAY: 35, WOOL_GRAY: 36, WOOL_BLACK: 37, WOOL_BROWN: 38, WOOL_PINK: 39,
   TNT: 40, FURNACE_LIT: 41,
+  // farming and village blocks; several have one id per shape variant (crop stage, facing, door state)
+  FARMLAND: 42, WHEAT0: 43, CARROTS0: 47, POTATOES0: 51, BOOKSHELF: 55, FENCE: 56,
+  OAK_STAIRS: 57, COBBLE_STAIRS: 61,   // + facing 0..3
+  DOOR: 65,                            // + facing + open * 4 + top * 8 (16 ids)
+  STONE_SLAB: 81, WALL_TORCH: 82,      // wall torch + facing 0..3
 };
+// facing: 0 = -Z (north), 1 = +X (east), 2 = +Z (south), 3 = -X (west)
+const FACE_DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
 // natural sheep colours -> wool block + RGB used to tint the sheep's fleece
 const WOOL_COLORS = [
@@ -32,9 +39,36 @@ const I = {
   BONE_MEAL: 295, BOW: 296, SHEARS: 297,
   WOOD_SWORD: 298, STONE_SWORD: 299, IRON_SWORD: 300, DIAMOND_SWORD: 301,
   GUNPOWDER: 302, FLINT_AND_STEEL: 303, BOWL: 304,
+  WOOD_HOE: 305, STONE_HOE: 306, IRON_HOE: 307, DIAMOND_HOE: 308,
+  SEEDS: 309, WHEAT: 310, BREAD: 311, CARROT: 312, POTATO: 313, BAKED_POTATO: 314, OAK_DOOR: 315,
+  ARMOR: 320,       // + material * 4 + piece (helmet, chestplate, leggings, boots)
+  SPAWN_EGG: 340,   // + index in EGG_TYPES
 };
 
+// armour: points per piece and durability multiplier follow the original game
+const ARMOR_MATS = [
+  { name: '가죽', color: [150, 84, 44], def: [1, 3, 2, 1], dur: 5, tough: 0, item: I.LEATHER, names: ['가죽 모자', '가죽 튜닉', '가죽 바지', '가죽 장화'] },
+  { name: '사슬', color: [150, 150, 158], def: [2, 5, 4, 1], dur: 15, tough: 0, item: null },
+  { name: '금', color: [250, 214, 60], def: [2, 5, 3, 1], dur: 7, tough: 0, item: I.GOLD_INGOT },
+  { name: '철', color: [216, 216, 220], def: [2, 6, 5, 2], dur: 15, tough: 0, item: I.IRON_INGOT },
+  { name: '다이아몬드', color: [84, 228, 218], def: [3, 8, 6, 3], dur: 33, tough: 2, item: I.DIAMOND },
+];
+const ARMOR_PIECES = [
+  { key: 'helmet', name: '투구', mul: 11 }, { key: 'chestplate', name: '흉갑', mul: 16 },
+  { key: 'leggings', name: '레깅스', mul: 15 }, { key: 'boots', name: '부츠', mul: 13 },
+];
+const ARMOR_SLOT_NAMES = ['머리', '몸통', '다리', '발'];
+
+// spawn eggs: mob type, name, shell colour, spot colour
+const EGG_TYPES = [
+  ['pig', '돼지', [240, 160, 160], [210, 100, 104]], ['cow', '소', [68, 52, 40], [168, 168, 168]],
+  ['sheep', '양', [232, 232, 232], [255, 186, 186]], ['zombie', '좀비', [0, 160, 160], [112, 152, 96]],
+  ['skeleton', '스켈레톤', [196, 196, 196], [84, 84, 84]], ['spider', '거미', [52, 44, 38], [176, 20, 20]],
+  ['villager', '주민', [102, 72, 54], [190, 140, 112]], ['iron_golem', '철 골렘', [214, 206, 196], [110, 150, 80]],
+];
+
 const R_NONE = 0, R_CUBE = 1, R_CROSS = 2, R_TORCH = 3, R_FLUID = 4;
+const R_CROP = 5, R_FENCE = 6, R_STAIRS = 7, R_DOOR = 8, R_SLAB = 9, R_WTORCH = 10;
 
 const BLOCKS = [];
 const ITEMS = {};
@@ -46,7 +80,28 @@ const B_EMIT = new Uint8Array(256);     // block light emission 0..15
 const B_CULLSELF = new Uint8Array(256); // hide faces between two of the same block
 const B_TRANS = new Uint8Array(256);    // goes to translucent mesh
 const B_TARGET = new Uint8Array(256);   // can be targeted by the crosshair
+const B_COLH = new Uint8Array(256);     // collision height in 1/16 block (slabs are 8)
+const B_DOOR = new Uint8Array(256);     // any door half
 const B_FACES = [];                     // id -> [6 tile indices] (+X,-X,+Y,-Y,+Z,-Z)
+const B_BOX = [];                       // id -> selection box [x0,y0,z0,x1,y1,z1] for shapes smaller than a cube
+
+// rotate a box defined for facing 0 (-Z) about the block's vertical axis to facing f
+function rotBox(b, f) {
+  const r = (x, z) => (f === 0 ? [x, z] : f === 1 ? [1 - z, x] : f === 2 ? [1 - x, 1 - z] : [z, 1 - x]);
+  const p = r(b[0], b[2]), q = r(b[3], b[5]);
+  return [Math.min(p[0], q[0]), b[1], Math.min(p[1], q[1]), Math.max(p[0], q[0]), b[4], Math.max(p[1], q[1])];
+}
+function doorId(f, open, top) { return B.DOOR + f + (open ? 4 : 0) + (top ? 8 : 0); }
+// the boxes a shaped block is drawn with
+function shapeBoxes(id) {
+  const d = BLOCKS[id], f = d.facing || 0;
+  switch (d.render) {
+    case R_SLAB: return [[0, 0, 0, 1, 0.5, 1]];
+    case R_STAIRS: return [[0, 0, 0, 1, 0.5, 1], rotBox([0, 0.5, 0, 1, 1, 0.5], f)];
+    case R_DOOR: return [rotBox([0, 0, 0, 1, 1, 3 / 16], d.door.open ? (f + 1) & 3 : f)];
+  }
+  return null;
+}
 
 // ---------- Texture atlas ----------
 const TILE = 16, ATLAS_COLS = 16, ATLAS_PX = 256;
@@ -426,6 +481,89 @@ PAINT.wool = (t, rng, c) => {
   }
 };
 
+// tilled soil: dark moist rows with furrows
+PAINT.farmland = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const furrow = y % 4 === 0 || y % 4 === 3;
+    t.set(x, y, vary(furrow ? [70, 46, 28] : [100, 68, 42], 1 + (rng() * 2 - 1) * 0.1));
+  }
+  for (let k = 0; k < 10; k++) t.set(rng() * 16 | 0, (rng() * 4 | 0) * 4 + 1, [118, 84, 54]);
+};
+// crops: kind 'wheat' | 'carrots' | 'potatoes', stage 0..3
+PAINT.crop = (t, rng, kind, stage) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  const h = [4, 7, 11, 15][stage];
+  if (kind === 'wheat') {
+    const stem = stage === 3 ? [190, 164, 64] : stage === 2 ? [130, 160, 50] : [70, 150, 40];
+    const head = stage === 3 ? [214, 184, 84] : [150, 170, 60];
+    for (let k = 0; k < 7; k++) {
+      let x = 1 + k * 2 + (rng() < 0.5 ? 0 : 1);
+      const hh = h - (rng() * 3 | 0);
+      for (let j = 0; j < hh; j++) {
+        const y = 15 - j;
+        const top = stage >= 2 && j >= hh - 4;
+        t.set(x, y, vary(top ? head : stem, 0.85 + rng() * 0.3));
+        if (top && j % 2 === 0) t.set(x + 1, y, vary(head, 0.7));
+        if (j === 4 && rng() < 0.3) x += rng() < 0.5 ? -1 : 1;
+      }
+    }
+    return;
+  }
+  const leaf = [62, 150, 42];
+  for (let k = 0; k < 5; k++) {
+    const x = 1 + k * 3 + (rng() * 2 | 0), hh = h - (rng() * 3 | 0);
+    for (let j = 0; j < hh; j++) {
+      const y = 15 - j;
+      t.set(x, y, vary(leaf, 0.75 + rng() * 0.4));
+      if (j > 1 && j % 2 === 0) { t.set(x - 1, y, vary(leaf, 0.7 + rng() * 0.3)); t.set(x + 1, y - 1, vary(leaf, 0.8 + rng() * 0.3)); }
+    }
+    if (stage === 3) {
+      const c = kind === 'carrots' ? [236, 132, 28] : [204, 168, 92];
+      t.set(x, 15, vary(c, 0.9)); t.set(x, 14, c);
+      if (kind === 'potatoes') { t.set(x + 1, 15, vary(c, 0.8)); t.set(x - 1, 14, vary(c, 0.85)); }
+    }
+  }
+};
+PAINT.bookshelf = (t, rng) => {
+  PAINT.planks(t, rng);
+  const cols = [[150, 40, 36], [44, 70, 150], [40, 120, 60], [150, 110, 40], [90, 50, 110], [120, 60, 30], [200, 190, 160]];
+  for (const y0 of [2, 9]) {
+    for (let x = 1; x < 15;) {
+      const w = 1 + (rng() < 0.7 ? 1 : 0), c = cols[rng() * cols.length | 0], hh = 5 - (rng() < 0.3 ? 1 : 0);
+      for (let i = 0; i < w && x < 15; i++, x++) for (let y = y0 + (5 - hh); y < y0 + 5; y++) t.set(x, y, vary(c, (i === 0 ? 1.1 : 0.9) * (0.92 + rng() * 0.12)));
+      if (rng() < 0.15) x++;
+    }
+    for (let x = 0; x < 16; x++) t.set(x, y0 + 5, [90, 64, 36]);
+  }
+};
+PAINT.door = (t, rng, top) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let f = 0.9 + ((x * 7) % 5) / 30 + (rng() - 0.5) * 0.06;
+    if (x === 0 || x === 15 || (top && y === 0) || (!top && y === 15)) f = 0.68;
+    t.set(x, y, vary([162, 126, 76], f));
+  }
+  if (top) {
+    for (const x0 of [3, 9]) for (let y = 3; y < 9; y++) for (let x = x0; x < x0 + 4; x++) t.set(x, y, [0, 0, 0], 0);
+    for (let x = 2; x < 14; x++) { t.set(x, 2, [118, 90, 52]); t.set(x, 9, [118, 90, 52]); }
+  } else {
+    for (let x = 2; x < 14; x++) { t.set(x, 6, [118, 90, 52]); t.set(x, 12, [118, 90, 52]); }
+    t.set(12, 1, [70, 70, 74]); t.set(12, 2, [50, 50, 54]);
+  }
+};
+PAINT.slabTop = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x === 0 || y === 0 || x === 15 || y === 15;
+    t.set(x, y, vary([166, 166, 166], (edge ? 0.82 : 1) * (1 + (rng() * 2 - 1) * 0.03)));
+  }
+};
+PAINT.slabSide = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let f = 1 + (rng() * 2 - 1) * 0.04;
+    if (y === 8 || y === 0) f = 1.12; else if (y === 7 || y === 15) f = 0.7;
+    t.set(x, y, vary([156, 156, 156], f));
+  }
+};
+
 function addTile(name, painter, animated) {
   const idx = Tex.count++;
   Tex.names[name] = idx;
@@ -487,6 +625,13 @@ function buildAtlas() {
   addTile('tnt_top', (t, r) => PAINT.tntTop(t, r, false));
   addTile('tnt_bottom', (t, r) => PAINT.tntTop(t, r, true));
   addTile('furnace_front_lit', PAINT.furnaceFrontLit);
+  addTile('farmland', PAINT.farmland);
+  for (const kind of ['wheat', 'carrots', 'potatoes']) for (let s = 0; s < 4; s++) addTile(kind + s, (t, r) => PAINT.crop(t, r, kind, s));
+  addTile('bookshelf', PAINT.bookshelf);
+  addTile('door_top', (t, r) => PAINT.door(t, r, true));
+  addTile('door_bottom', (t, r) => PAINT.door(t, r, false));
+  addTile('slab_top', PAINT.slabTop);
+  addTile('slab_side', PAINT.slabSide);
 
   const c = document.createElement('canvas');
   c.width = c.height = ATLAS_PX;
@@ -599,6 +744,23 @@ function initRegistry() {
   for (const w of WOOL_COLORS) defBlock(w.id, w.name, { tiles: 'wool_' + w.id, hardness: 0.8, tool: 'shears', mat: 'cloth' });
   defBlock(B.TNT, 'TNT', { tiles: { top: 'tnt_top', bottom: 'tnt_bottom', side: 'tnt_side' }, hardness: 0, mat: 'grass', blast: 0 });
   defBlock(B.FURNACE_LIT, '화로 (불 붙음)', { tiles: { top: 'furnace_top', bottom: 'furnace_top', side: 'furnace_side', front: 'furnace_front_lit' }, hardness: 3.5, tool: 'pickaxe', tier: 1, needsTool: true, drop: B.FURNACE, light: 13, hidden: true, blast: 3.5 });
+  defBlock(B.FARMLAND, '경작지', { tiles: { top: 'farmland', bottom: 'dirt', side: 'dirt' }, hardness: 0.6, tool: 'shovel', mat: 'dirt', drop: B.DIRT, blast: 0.6 });
+  const crops = [[B.WHEAT0, '밀', 'wheat', I.SEEDS], [B.CARROTS0, '당근', 'carrots', I.CARROT], [B.POTATOES0, '감자', 'potatoes', I.POTATO]];
+  for (const [base, name, tile, seed] of crops) for (let s = 0; s < 4; s++) {
+    defBlock(base + s, name, { tiles: tile + s, render: R_CROP, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, drop: null, hidden: true, crop: { base, stage: s, seed }, pick: seed, cutout: true });
+  }
+  defBlock(B.BOOKSHELF, '책장', { tiles: { top: 'planks', bottom: 'planks', side: 'bookshelf' }, hardness: 1.5, tool: 'axe', mat: 'wood', blast: 1.5 });
+  defBlock(B.FENCE, '나무 울타리', { tiles: 'planks', render: R_FENCE, opaque: false, hardness: 2, tool: 'axe', mat: 'wood', blast: 3 });
+  for (let f = 0; f < 4; f++) {
+    defBlock(B.OAK_STAIRS + f, '나무 계단', { tiles: 'planks', render: R_STAIRS, opaque: false, hardness: 2, tool: 'axe', mat: 'wood', facing: f, drop: B.OAK_STAIRS, pick: B.OAK_STAIRS, hidden: f > 0, blast: 3 });
+    defBlock(B.COBBLE_STAIRS + f, '조약돌 계단', { tiles: 'cobble', render: R_STAIRS, opaque: false, hardness: 2, tool: 'pickaxe', tier: 1, needsTool: true, facing: f, drop: B.COBBLE_STAIRS, pick: B.COBBLE_STAIRS, hidden: f > 0, blast: 6 });
+    defBlock(B.WALL_TORCH + f, '횃불', { tiles: 'torch', render: R_WTORCH, solid: false, opaque: false, hardness: 0, light: 14, mat: 'wood', cutout: true, facing: f, drop: B.TORCH, pick: B.TORCH, hidden: true });
+  }
+  for (let k = 0; k < 16; k++) {
+    const open = (k >> 2) & 1, top = (k >> 3) & 1;
+    defBlock(B.DOOR + k, '참나무 문', { tiles: top ? 'door_top' : 'door_bottom', render: R_DOOR, opaque: false, solid: !open, cutout: true, hardness: 3, tool: 'axe', mat: 'wood', facing: k & 3, door: { open, top }, needsSupport: true, drop: null, pick: I.OAK_DOOR, hidden: true, blast: 3 });
+  }
+  defBlock(B.STONE_SLAB, '돌 반 블록', { tiles: { top: 'slab_top', bottom: 'slab_top', side: 'slab_side' }, render: R_SLAB, opaque: false, hardness: 2, tool: 'pickaxe', tier: 1, needsTool: true, colH: 8, blast: 6 });
   // blast resistance (explosions), values from the original game
   const BLAST = {
     [B.GRASS]: 0.6, [B.DIRT]: 0.5, [B.STONE]: 6, [B.COBBLE]: 6, [B.SAND]: 0.5, [B.GRAVEL]: 0.6, [B.LOG]: 2, [B.PLANKS]: 3,
@@ -619,10 +781,20 @@ function initRegistry() {
     B_CULLSELF[id] = d.cullSelf ? 1 : 0;
     B_TRANS[id] = d.trans ? 1 : 0;
     B_TARGET[id] = d.fluid ? 0 : 1;
+    B_COLH[id] = d.colH || 16;
+    B_DOOR[id] = d.door ? 1 : 0;
     const tl = typeof d.tiles === 'string' ? { top: d.tiles, bottom: d.tiles, side: d.tiles } : d.tiles;
     const side = T(tl.side), front = tl.front ? T(tl.front) : side;
     B_FACES[id] = [side, side, T(tl.top), T(tl.bottom), front, side];
     ITEMS[id] = { id, name: d.name, stack: 64, isBlock: true, hidden: !!d.hidden };
+    const f = d.facing || 0;
+    B_BOX[id] = d.render === R_CROSS ? [0.15, 0, 0.15, 0.85, 0.8, 0.85]
+      : d.render === R_TORCH ? [0.38, 0, 0.38, 0.62, 0.72, 0.62]
+        : d.render === R_WTORCH ? rotBox([0.34, 0.2, 0, 0.66, 0.85, 0.42], f)
+          : d.render === R_CROP ? [0, 0, 0, 1, [0.25, 0.45, 0.7, 0.95][d.crop.stage], 1]
+            : d.render === R_FENCE ? [0.375, 0, 0.375, 0.625, 1, 0.625]
+              : d.render === R_SLAB ? [0, 0, 0, 1, 0.5, 1]
+                : d.render === R_DOOR ? shapeBoxes(id)[0] : null;
   }
   B_RENDER[0] = R_NONE;
 
@@ -666,6 +838,23 @@ function initRegistry() {
   defItem(I.FLINT_AND_STEEL, '부싯돌과 부시', { icon: 'flintsteel', stack: 1, tool: { type: 'igniter', tier: 0, speed: 1, dur: 64, attack: 1, atkSpeed: 4 } });
   defItem(I.BOWL, '그릇', { icon: 'bowl' });
   defItem(I.SHEARS, '가위', { icon: 'shears', stack: 1, tool: { type: 'shears', tier: 0, speed: 5, dur: 238, attack: 1, atkSpeed: 4 } });
+  mats.forEach(([mname, tier, speed, dur, color], k) => {
+    defItem(I.WOOD_HOE + k, `${mname} 괭이`, { icon: 'hoe', color, stack: 1, tool: { type: 'hoe', tier, speed: 1, dur, attack: 1, atkSpeed: [1, 2, 3, 4][k] } });
+  });
+  defItem(I.SEEDS, '밀 씨앗', { icon: 'seeds', plant: B.WHEAT0 });
+  defItem(I.WHEAT, '밀', { icon: 'wheat' });
+  defItem(I.BREAD, '빵', { icon: 'bread', food: { hunger: 5, sat: 6 } });
+  defItem(I.CARROT, '당근', { icon: 'carrot', plant: B.CARROTS0, food: { hunger: 3, sat: 3.6 } });
+  defItem(I.POTATO, '감자', { icon: 'potato', plant: B.POTATOES0, food: { hunger: 1, sat: 0.6 }, cookable: true });
+  defItem(I.BAKED_POTATO, '구운 감자', { icon: 'potato', baked: true, food: { hunger: 5, sat: 6 } });
+  defItem(I.OAK_DOOR, '참나무 문', { icon: 'door' });
+  ARMOR_MATS.forEach((m, mi) => ARMOR_PIECES.forEach((p, pi) => {
+    defItem(I.ARMOR + mi * 4 + pi, m.names ? m.names[pi] : `${m.name} ${p.name}`, {
+      icon: p.key, color: m.color, chain: mi === 1, stack: 1,
+      armor: { slot: pi, def: m.def[pi], tough: m.tough, dur: m.dur * p.mul, mat: mi },
+    });
+  }));
+  EGG_TYPES.forEach(([type, name, shell, spot], k) => defItem(I.SPAWN_EGG + k, `${name} 스폰 알`, { icon: 'egg', egg: type, shell, spot }));
   buildIcons();
   initRecipes();
   initSmelting();
@@ -705,7 +894,20 @@ const ICON_TEMPLATES = {
   flintsteel: ['................', '..MMMMM.........', '.ML...M.........', '.M.....M........', '.M......M.......', '..M.....M.......', '...MM...........', '..........aa....', '.........abba...', '........abbbba..', '........abcbba..', '.........abbba..', '..........aaa...', '................', '................', '................'],
   bowl: ['................', '................', '................', '................', '................', '................', '.aaaaaaaaaaaaaa.', '.abbbbbbbbbbbba.', '..abbbbbbbbbba..', '..accccccccccc..', '...accccccccc...', '....accccccc....', '.....aaaaaa.....', '................', '................', '................'],
   stew: ['................', '................', '................', '................', '................', '.aaaaaaaaaaaaaa.', '.asssmsssssmssa.', '.asmssssmsssssa.', '.bbbbbbbbbbbbbb.', '..bwwwwwwwwwwb..', '...bwwwwwwwwb...', '....bwwwwwwb....', '.....bbbbbb.....', '................', '................', '................'],
+  hoe: ['................', '................', '.....MMMMMMM....', '....MLLLLLLhh...', '..........hh....', '.........hh.....', '........hh......', '.......hh.......', '......hh........', '.....hh.........', '....hh..........', '...hh...........', '..hh............', '.hh.............', 'hh..............', '................'],
+  seeds: ['................', '................', '................', '................', '......s.........', '..s.......s.....', '.........d...s..', '....s...........', '.s......s....d..', '......d.........', '...s........s...', '..........d.....', '.....s..........', '................', '................', '................'],
+  wheat: ['................', '.....w.w.w......', '....wywywyw.....', '....wywywyw.....', '.....ywywy......', '.....ywywy......', '......sss.......', '......sss.......', '.....bbbbb......', '......sss.......', '......sss.......', '.....s.s.s......', '....s..s..s.....', '...s...s...s....', '................', '................'],
+  bread: ['................', '................', '................', '................', '................', '....aaaaaaa.....', '..aabbbbbbbaa...', '.abbcbbcbbcbba..', '.abbbbbbbbbbba..', '.abbbbbbbbbbba..', '..aabbbbbbbaa...', '....aaaaaaa.....', '................', '................', '................', '................'],
+  carrot: ['................', '...........g.g..', '..........gggg..', '...........gg...', '..........oo....', '.........ooO....', '........ooO.....', '.......ooO......', '......ooO.......', '.....ooO........', '....ooO.........', '...ooO..........', '..oO............', '..o.............', '................', '................'],
+  potato: ['................', '................', '................', '................', '................', '.....aaaa.......', '....abbbba......', '...abbcbbba.....', '...abbbbbca.....', '...acbbbbba.....', '....abbcba......', '.....aaaa.......', '................', '................', '................', '................'],
+  door: ['................', '.....aaaaaa.....', '.....awbbwa.....', '.....awbbwa.....', '.....abbbba.....', '.....aaaaaa.....', '.....abbbba.....', '.....abbbca.....', '.....abbbba.....', '.....aaaaaa.....', '.....abbbba.....', '.....abbbba.....', '.....abbbba.....', '.....aaaaaa.....', '................', '................'],
+  helmet: ['................', '................', '................', '....aaaaaaaa....', '...aLLLLLLLLa...', '...aLMMMMMMLa...', '...aMa....aMa...', '...aMa....aMa...', '...aaa....aaa...', '................', '................', '................', '................', '................', '................', '................'],
+  chestplate: ['................', '..aaa......aaa..', '.aLLa......aLLa.', '.aLMaaaaaaaaMLa.', '.aMMMLLLLLLMMMa.', '.aaaMMMMMMMMaaa.', '...aMMMMMMMMa...', '...aMMMLLMMMa...', '...aMMMMMMMMa...', '...aMMMMMMMMa...', '...aMMMMMMMMa...', '...aMMMMMMMMa...', '...aaaaaaaaaa...', '................', '................', '................'],
+  leggings: ['................', '................', '...aaaaaaaaaa...', '...aLLLLLLLLa...', '...aMMMMMMMMa...', '...aMMMaaMMMa...', '...aMMa..aMMa...', '...aMMa..aMMa...', '...aMMa..aMMa...', '...aMMa..aMMa...', '...aMMa..aMMa...', '...aLMa..aMLa...', '...aaaa..aaaa...', '................', '................', '................'],
+  boots: ['................', '................', '................', '................', '................', '................', '...aaa....aaa...', '...aMa....aMa...', '...aMa....aMa...', '..aaMa....aMaa..', '.aLMMa....aMMLa.', '.aaaaa....aaaaa.', '................', '................', '................', '................'],
+  egg: ['................', '................', '......aaaa......', '.....abbbba.....', '....abbsbbba....', '....abbbbbba....', '...abbbbbsbba...', '...absbbbbbba...', '...abbbbbbbba...', '...abbbsbbbba...', '...abbbbbbsba...', '....absbbbba....', '.....abbbba.....', '......aaaa......', '................', '................'],
 };
+const ARMOR_ICON_KEYS = ['helmet', 'chestplate', 'leggings', 'boots'];
 
 function drawTemplate(tpl, palette) {
   const c = document.createElement('canvas');
@@ -740,17 +942,29 @@ function blockIconCanvas(id) {
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   const r = B_RENDER[id], f = B_FACES[id];
-  if (r === R_CROSS || r === R_TORCH) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR) {
     ctx.drawImage(tileCanvas(f[0], 1), 0, 0, 16, 16, 4, 4, 40, 40);
     return c;
   }
-  const s = 1 / 16;
-  ctx.setTransform(18 * s, -9 * s, 18 * s, 9 * s, 6, 13);
+  if (r === R_FENCE) {
+    const t = tileCanvas(f[0], 0.9), t2 = tileCanvas(f[0], 0.65);
+    for (const x of [12, 30]) { ctx.drawImage(t, 0, 0, 4, 16, x, 4, 7, 40); ctx.drawImage(t2, 0, 0, 2, 16, x + 7, 4, 2, 40); }
+    for (const y of [13, 27]) ctx.drawImage(t, 0, 0, 16, 3, 19, y, 11, 5);
+    return c;
+  }
+  const s = 1 / 16, half = r === R_SLAB, dy = half ? 11 : 0;
+  ctx.setTransform(18 * s, -9 * s, 18 * s, 9 * s, 6, 13 + dy);
   ctx.drawImage(tileCanvas(f[2], 1), 0, 0);
-  ctx.setTransform(18 * s, 9 * s, 0, 22 * s, 6, 13);
-  ctx.drawImage(tileCanvas(f[4], 0.78), 0, 0);
-  ctx.setTransform(18 * s, -9 * s, 0, 22 * s, 24, 22);
-  ctx.drawImage(tileCanvas(f[0], 0.6), 0, 0);
+  ctx.setTransform(18 * s, 9 * s, 0, 22 * s, 6, 13 + dy);
+  ctx.drawImage(tileCanvas(f[4], 0.78), 0, half ? 8 : 0, 16, half ? 8 : 16, 0, 0, 16, half ? 8 : 16);
+  ctx.setTransform(18 * s, -9 * s, 0, 22 * s, 24, 22 + dy);
+  ctx.drawImage(tileCanvas(f[0], 0.6), 0, half ? 8 : 0, 16, half ? 8 : 16, 0, 0, 16, half ? 8 : 16);
+  if (r === R_STAIRS) {
+    // a darker notch in the front: the step down
+    ctx.setTransform(18 * s, 9 * s, 0, 22 * s, 6, 13);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(0, 0, 8, 8);
+  }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return c;
 }
@@ -783,6 +997,21 @@ function itemIconCanvas(def) {
     case 'flintsteel': return drawTemplate(ICON_TEMPLATES.flintsteel, { M: [120, 120, 126], L: [220, 220, 226], a: [30, 30, 32], b: [70, 70, 74], c: [140, 140, 146] });
     case 'bowl': return drawTemplate(ICON_TEMPLATES.bowl, { a: [74, 52, 30], b: [60, 40, 22], c: [140, 104, 58] });
     case 'stew': return drawTemplate(ICON_TEMPLATES.stew, { a: [120, 80, 44], s: [188, 120, 78], m: [214, 60, 50], b: [98, 64, 34], w: [150, 104, 60] });
+    case 'hoe': return drawTemplate(ICON_TEMPLATES.hoe, { h: handle, M: vary(col, 0.62), L: vary(col, 1.08) });
+    case 'seeds': return drawTemplate(ICON_TEMPLATES.seeds, { s: [120, 170, 60], d: [70, 110, 40] });
+    case 'wheat': return drawTemplate(ICON_TEMPLATES.wheat, { w: [230, 200, 100], y: [196, 160, 64], s: [170, 150, 60], b: [120, 90, 40] });
+    case 'bread': return drawTemplate(ICON_TEMPLATES.bread, { a: [110, 66, 26], b: [196, 140, 64], c: [232, 196, 120] });
+    case 'carrot': return drawTemplate(ICON_TEMPLATES.carrot, { g: [70, 160, 50], o: [240, 140, 30], O: [196, 96, 20] });
+    case 'potato': return drawTemplate(ICON_TEMPLATES.potato, def.baked
+      ? { a: [120, 76, 30], b: [214, 166, 80], c: [150, 100, 40] } : { a: [140, 104, 50], b: [212, 178, 104], c: [160, 126, 60] });
+    case 'door': return drawTemplate(ICON_TEMPLATES.door, { a: [110, 84, 48], b: [164, 128, 78], c: [60, 60, 64], w: [80, 62, 40] });
+    case 'helmet': case 'chestplate': case 'leggings': case 'boots': {
+      const L = vary(col, 1.15), M = col, D = vary(col, 0.75);
+      return drawTemplate(ICON_TEMPLATES[def.icon], def.chain
+        ? { a: vary(col, 0.4), L: (x, y) => ((x + y) % 2 ? D : L), M: (x, y) => ((x + y) % 2 ? D : M) }
+        : { a: vary(col, 0.45), L, M });
+    }
+    case 'egg': return drawTemplate(ICON_TEMPLATES.egg, { a: vary(def.shell, 0.6), b: def.shell, s: def.spot });
   }
   return drawTemplate(ICON_TEMPLATES.stick, { h: [255, 0, 255] });
 }
@@ -811,6 +1040,7 @@ const HUD_TEMPLATES = {
   heart: ['.KKK.KKK.', 'KRRRKRRRK', 'KRWRRRRRK', 'KRRRRRRRK', '.KRRRRRK.', '..KRRRK..', '...KRK...', '....K....', '.........'],
   food: ['......KK.', '.....KWWK', '....KWWK.', '..KKKKK..', '.KMMMMK..', 'KMMHMMK..', 'KMMMMK...', 'KMMMK....', '.KKK.....'],
   bubble: ['..KKKKK..', '.KBBBBBK.', 'KBWBBBBBK', 'KBWBBBBBK', 'KBBBBBBBK', 'KBBBBBBBK', '.KBBBBBK.', '..KKKKK..', '.........'],
+  armor: ['.KKK.KKK.', 'KWWKKKWWK', 'KWRRRRRWK', 'KKRRRRRKK', '.KRRRRRK.', '.KRRRRRK.', '.KRRRRRK.', '.KKKKKKK.', '.........'],
 };
 function hudIcon(name, state, variant) {
   // state: 'full' | 'half' | 'empty'
@@ -825,6 +1055,7 @@ function hudIcon(name, state, variant) {
     bubble: { K: [20, 40, 90], B: [70, 140, 240], W: [220, 240, 255] },
     heartPoison: { K: [20, 16, 8], R: [148, 132, 20], W: [220, 214, 120] },
     foodHunger: { K: [20, 30, 8], M: [96, 140, 40], H: [140, 186, 80], W: [214, 230, 190] },
+    armor: { K: [24, 24, 26], R: [196, 196, 204], W: [240, 240, 246] },
   }[name + (variant || '')];
   const emptyCol = [52, 44, 44];
   for (let y = 0; y < 9; y++) for (let x = 0; x < 9; x++) {

@@ -9,7 +9,7 @@ function blockItemGeometry(id) {
   if (_itemGeoCache[id]) return _itemGeoCache[id];
   const r = B_RENDER[id];
   let g;
-  if (r === R_CROSS || r === R_TORCH) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR) {
     g = null; // rendered as flat icon
   } else {
     g = new THREE.BoxGeometry(1, 1, 1);
@@ -112,7 +112,7 @@ class ItemEntity {
         const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
         if (d < best) { best = d; who = q; dx = ex; dy = ey; dz = ez; }
       };
-      if (pl.health > 0 && g.state !== 'dead') consider(pl);
+      if (pl.health > 0 && g.state !== 'dead' && g.mode !== 'spectator') consider(pl);
       if (g.net && g.net.isHost) for (const rp of g.net.remotes.values()) if (rp.canTake(this.stack.id)) consider(rp);
       if (who && best < 1.0) {
         if (who !== pl) { g.net.give(who, this.stack); return false; }

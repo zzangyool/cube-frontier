@@ -25,7 +25,10 @@ class UI {
       bubble: hudIcon('bubble', 'full'),
       heartPoison: { full: hudIcon('heart', 'full', 'Poison'), half: hudIcon('heart', 'half', 'Poison'), empty: hudIcon('heart', 'empty', 'Poison') },
       foodHunger: { full: hudIcon('food', 'full', 'Hunger'), half: hudIcon('food', 'half', 'Hunger'), empty: hudIcon('food', 'empty', 'Hunger') },
+      armor: { full: hudIcon('armor', 'full'), half: hudIcon('armor', 'half'), empty: hudIcon('armor', 'empty') },
     };
+    // outlines shown in empty armour slots
+    this.armorGhost = ARMOR_ICON_KEYS.map(k => drawTemplate(ICON_TEMPLATES[k], { a: [70, 70, 70], L: [120, 120, 120], M: [104, 104, 104] }).toDataURL());
 
     // background texture for menus from the dirt tile
     const bg = document.createElement('canvas'); bg.width = bg.height = 16;
@@ -55,7 +58,14 @@ class UI {
     if (name !== 'screen-inventory') { $('tooltip').classList.add('hidden'); }
   }
   isSettingsOpen() { return !$('screen-settings').classList.contains('hidden'); }
-  showHUD() { this.hudVisible = true; $('hud').classList.remove('hidden'); $('mode-badge').textContent = this.g.mode === 'creative' ? '크리에이티브' : '서바이벌'; this.lastStatus = ''; }
+  showHUD() { this.hudVisible = true; $('hud').classList.remove('hidden'); this.updateModeUI(); }
+  // mode badge; spectators see no hotbar, bars or crosshair
+  updateModeUI() {
+    const m = this.g.mode;
+    $('mode-badge').textContent = (MODE_NAMES[m] || '') + '  (G: 모드 변경)';
+    $('hud').classList.toggle('spectator', m === 'spectator');
+    this.lastStatus = '';
+  }
   hideHUD() { this.hudVisible = false; $('hud').classList.add('hidden'); this.clickToPlay(false); }
   clickToPlay(on) { $('click-to-play').classList.toggle('hidden', !on); }
   setLoading(frac, text, sub) {
@@ -158,7 +168,7 @@ class UI {
       const date = new Date(w.lastPlayed || w.created);
       const ds = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
       d.innerHTML = `<img class="wi-icon pix" src="${ICON_URL[w.mode === 'creative' ? B.DIAMOND_BLOCK : B.GRASS]}">
-        <div class="wi-info"><div class="wi-name"></div><div class="wi-meta">${w.mode === 'creative' ? '크리에이티브' : '서바이벌'} · 시드 ${escapeHtml(String(w.seedText || w.seed))} · ${ds}</div></div>
+        <div class="wi-info"><div class="wi-name"></div><div class="wi-meta">${MODE_NAMES[w.mode] || '서바이벌'} · 시드 ${escapeHtml(String(w.seedText || w.seed))} · ${ds}</div></div>
         <button class="btn small" data-play>플레이</button><button class="btn small" data-export title="파일로 저장 (다른 주소나 컴퓨터로 옮길 때)">내보내기</button><button class="btn small danger" data-del>삭제</button>`;
       d.querySelector('.wi-name').textContent = w.name;
       d.querySelector('[data-play]').addEventListener('click', () => { Sound.init(); this.g.loadWorld(w.id); });
@@ -399,9 +409,9 @@ class UI {
     if (!s) return '';
     let h = `<img class="slot-icon" src="${ICON_URL[s.id]}">`;
     if (s.count > 1) h += `<span class="slot-count">${s.count}</span>`;
-    const tool = ITEMS[s.id] && ITEMS[s.id].tool;
-    if (tool && s.dur !== undefined && s.dur < tool.dur) {
-      const f = s.dur / tool.dur;
+    const full = toolDur(s.id);
+    if (full && s.dur !== undefined && s.dur < full) {
+      const f = s.dur / full;
       const col = `hsl(${Math.round(f * 120)},90%,45%)`;
       h += `<div class="slot-dur"><div style="width:${f * 100}%;background:${col}"></div></div>`;
     }
@@ -436,11 +446,11 @@ class UI {
     if (showAtk !== this._atkShown) { ai.style.display = showAtk ? 'block' : 'none'; this._atkShown = showAtk; }
     if (showAtk) ai.firstChild.style.width = Math.round(prog * 100) + '%';
 
-    const creative = g.mode === 'creative';
+    const creative = g.mode !== 'survival';
     const showAir = !creative && (p.headInWater || p.air < 15);
     const poisoned = p.effects.poison > 0, hungry = p.effects.hunger > 0;
-    const hp = Math.ceil(p.health);
-    const key = creative ? 'c' : `${hp}|${p.hunger}|${showAir ? Math.ceil(p.air / 1.5) : -1}|${poisoned}|${hungry}`;
+    const hp = Math.ceil(p.health), armor = g.inventory.armorPoints();
+    const key = creative ? 'c' : `${hp}|${p.hunger}|${showAir ? Math.ceil(p.air / 1.5) : -1}|${poisoned}|${hungry}|${armor}`;
     if (key !== this.lastStatus) {
       this.lastStatus = key;
       $('status-row').style.visibility = creative ? 'hidden' : 'visible';
@@ -454,6 +464,7 @@ class UI {
           return h;
         };
         $('hearts').innerHTML = row(hp, poisoned ? this.icons.heartPoison : this.icons.heart);
+        $('armor-bar').innerHTML = armor > 0 ? row(armor, this.icons.armor) : '';
         $('hunger').innerHTML = row(p.hunger, hungry ? this.icons.foodHunger : this.icons.food);
         let bh = '';
         if (showAir) for (let i = 0; i < Math.ceil(p.air / 1.5); i++) bh += `<img class="pix" src="${this.icons.bubble}">`;
@@ -482,7 +493,7 @@ class UI {
           `방향: ${facing}\n` +
           `바이옴: ${w.biomeName(bx, bz)}\n` +
           `빛: 하늘 ${l >> 4}, 블록 ${l & 15}\n` +
-          `시간: ${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}\n` +
+          `시간: ${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}  날씨: ${g.weather.thunderTarget ? '뇌우' : g.weather.rainTarget ? '비' : '맑음'}  모드: ${MODE_NAMES[g.mode]}\n` +
           `청크: ${w.chunks.size} 로드, ${meshed} 메쉬\n` +
           `엔티티: ${g.entities.length}  몹: 동물 ${g.mobs.count(false)}, 몬스터 ${g.mobs.count(true)}  난이도: ${DIFF_NAMES[g.mobs.difficulty]}\n` +
           `시드: ${g.worldData.seed}${g.net ? (g.net.isHost ? `  멀티 방장 (친구 ${g.net.remotes.size}명)` : '  멀티 참가') : ''}\n` +
@@ -536,8 +547,13 @@ class UI {
     if (el.dataset.slot !== undefined) {
       const ref = el.dataset.slot;
       const s = ref === 'o' ? this.craftResultStack() : this.slotGet(ref);
-      if (s) { id = s.id; if (s.dur !== undefined && ITEMS[s.id].tool) extra = `내구도 ${s.dur} / ${ITEMS[s.id].tool.dur}`; }
+      if (s) { id = s.id; if (s.dur !== undefined && toolDur(s.id)) extra = `내구도 ${s.dur} / ${toolDur(s.id)}`; }
       else if (this.ghost && el.dataset.ghost) { id = +el.dataset.ghost; extra = '재료가 부족합니다'; }
+      else if (ref[0] === 'a') {
+        tt.innerHTML = `${ARMOR_SLOT_NAMES[+ref.slice(1)]} 갑옷 칸<div class="tt-sub">갑옷을 여기에 놓거나, 들고 우클릭해서 입습니다</div>`;
+        tt.classList.remove('hidden');
+        return;
+      }
     } else if (el.dataset.cid !== undefined) id = +el.dataset.cid;
     else if (el.dataset.book !== undefined) {
       const r = this.bookRecipes()[+el.dataset.book];
@@ -558,8 +574,14 @@ class UI {
       else if (def.tool && def.tool.type === 'shears') extra = '양에게 우클릭: 양털 깎기';
       else if (def.tool && def.tool.type === 'igniter') extra = 'TNT에 우클릭: 점화';
       else if (def.tool && def.tool.attack && !extra) extra = `채굴 속도 x${def.tool.speed} · 공격력 ${def.tool.attack}`;
-      if (id === I.BONE_MEAL) extra = '잔디 블록에 우클릭: 풀과 꽃이 자람';
+      if (id === I.BONE_MEAL) extra = '잔디 블록에 우클릭: 풀과 꽃이 자람 · 작물에 우클릭: 빨리 자람';
       if (id === B.TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발';
+      if (def.armor) extra = `방어 +${def.armor.def}${def.armor.tough ? `, 방어 강도 +${def.armor.tough}` : ''} · ${ARMOR_SLOT_NAMES[def.armor.slot]} · 들고 우클릭: 착용`;
+      if (def.egg) extra = `블록에 우클릭: ${MOB_DEFS[def.egg].name} 소환`;
+      if (def.tool && def.tool.type === 'hoe') extra = '잔디·흙에 우클릭: 경작지 만들기';
+      if (def.plant) extra = (def.food ? `허기 +${def.food.hunger} · ` : '') + '경작지에 우클릭: 심기';
+      if (id === I.OAK_DOOR) extra = '설치 후 우클릭으로 열고 닫기';
+      if (id === B.OAK_STAIRS || id === B.COBBLE_STAIRS) extra = '바라보는 방향으로 올라가게 놓입니다';
       if (def.food && def.food.effect === 'poison') extra += ' · 독';
       if (def.food && def.food.effect === 'hunger') extra += ' · 80% 확률로 허기 효과';
       if (FUEL[id] && !extra) extra = `연료: 아이템 ${FUEL[id] / SMELT_TIME}개 제련`;
@@ -620,10 +642,11 @@ class UI {
     box.classList.toggle('hidden', !box.innerHTML);
   }
 
-  // ---- slot access by reference: i0..i35 inventory, c0..c8 grid, o craft output, fi/ff/fo furnace ----
+  // ---- slot access by reference: i0..i35 inventory, a0..a3 armour, c0..c8 grid, o craft output, fi/ff/fo furnace ----
   slotGet(ref) {
     const t = ref[0];
     if (t === 'i') return this.g.inventory.slots[+ref.slice(1)];
+    if (t === 'a') return this.g.inventory.armor[+ref.slice(1)];
     if (t === 'c') return this.grid ? this.grid[+ref.slice(1)] : null;
     const f = this.furnace;
     if (!f) return null;
@@ -633,12 +656,17 @@ class UI {
     if (s && s.count <= 0) s = null;
     const t = ref[0];
     if (t === 'i') this.g.inventory.slots[+ref.slice(1)] = s;
+    else if (t === 'a') this.g.inventory.armor[+ref.slice(1)] = s;
     else if (t === 'c') this.grid[+ref.slice(1)] = s;
     else if (ref === 'fi') this.furnace.input = s;
     else if (ref === 'ff') this.furnace.fuel = s;
     else if (ref === 'fo') this.furnace.output = s;
   }
-  accepts(ref, s) { return !s || ref !== 'ff' || !!FUEL[s.id]; }
+  accepts(ref, s) {
+    if (!s) return true;
+    if (ref[0] === 'a') { const a = ITEMS[s.id].armor; return !!a && a.slot === +ref.slice(1) && s.count === 1; }
+    return ref !== 'ff' || !!FUEL[s.id];
+  }
 
   craftResultStack() {
     if (!this.grid) return null;
@@ -660,6 +688,18 @@ class UI {
     };
     build($('inv-main'), 9, 36);
     build($('inv-hotbar'), 0, 9);
+    // armour: worn pieces, or a faint outline of what goes there
+    const ar = $('inv-armor');
+    if (ar.children.length !== 4) {
+      ar.innerHTML = '';
+      for (let i = 0; i < 4; i++) { const d = document.createElement('div'); d.className = 'slot'; d.dataset.slot = 'a' + i; ar.appendChild(d); }
+    }
+    for (let i = 0; i < 4; i++) {
+      const d = ar.children[i], s = inv.armor[i];
+      const html = s ? this.slotHTML(s) : `<img class="slot-icon ghost armor-ghost" src="${this.armorGhost[i]}">`;
+      if (d._html !== html) { d.innerHTML = html; d._html = html; }
+    }
+    $('armor-points').textContent = `방어 ${inv.armorPoints()}`;
   }
 
   renderContainer() {
@@ -736,6 +776,8 @@ class UI {
     else {
       const idx = +ref.slice(1);
       targets = idx < 9 ? this.invRefs(9, 36) : this.invRefs(0, 9);
+      const a = ITEMS[s.id].armor;
+      if (a && !this.g.inventory.armor[a.slot]) targets = ['a' + a.slot];   // shift-click puts armour on
       if (this.kind === 'furnace') {
         if (smeltResult(s.id) !== null) targets = ['fi'];
         else if (FUEL[s.id]) targets = ['ff'];

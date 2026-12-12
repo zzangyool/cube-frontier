@@ -207,7 +207,7 @@ function explode(game, x, y, z, power, source) {
       }
     }
   }
-  for (const [bx, by, bz] of removed) game.onBlockRemoved(bx, by, bz, game.mode !== 'creative');
+  for (const [bx, by, bz] of removed) game.onBlockRemoved(bx, by, bz, game.mode === 'survival');
   // merge drops into a few stacks so a big crater doesn't flood the world with item entities
   for (const [id, e] of drops) {
     let n = e.n;
@@ -228,7 +228,7 @@ function explode(game, x, y, z, power, source) {
 // knockback + damage from a blast to the player of this game
 function applyBlast(game, dmg, push, cause) {
   const p = game.player;
-  if (!p.flying || game.mode !== 'creative') {
+  if (game.mode !== 'spectator' && (!p.flying || game.mode !== 'creative')) {
     p.vel.x += push[0]; p.vel.y += push[1]; p.vel.z += push[2];
     p.onGround = false;
   }

@@ -2,13 +2,36 @@
 // ===== Inventory model + crafting recipes =====
 
 function maxStack(id) { return ITEMS[id] ? ITEMS[id].stack : 64; }
-function toolDur(id) { return ITEMS[id] && ITEMS[id].tool ? ITEMS[id].tool.dur : undefined; }
+// full durability of a tool or armour piece (undefined: the item doesn't wear out)
+function toolDur(id) {
+  const d = ITEMS[id];
+  return d && d.tool ? d.tool.dur : d && d.armor ? d.armor.dur : undefined;
+}
 
 class Inventory {
   constructor() {
     this.slots = new Array(36).fill(null); // 0..8 hotbar, 9..35 main
+    this.armor = [null, null, null, null]; // helmet, chestplate, leggings, boots
     this.selected = 0;
     this.onChange = null;
+  }
+
+  armorPoints() { let n = 0; for (const s of this.armor) if (s) n += ITEMS[s.id].armor.def; return n; }
+  armorToughness() { let n = 0; for (const s of this.armor) if (s) n += ITEMS[s.id].armor.tough; return n; }
+  armorIds() { return this.armor.map(s => (s ? s.id : 0)); }
+
+  // a hit wears every worn piece; returns the names of pieces that broke
+  damageArmor(dmg) {
+    const wear = Math.max(1, Math.floor(dmg / 4)), broke = [];
+    for (let i = 0; i < 4; i++) {
+      const s = this.armor[i];
+      if (!s) continue;
+      if (s.dur === undefined) s.dur = toolDur(s.id);
+      s.dur -= wear;
+      if (s.dur <= 0) { broke.push(ITEMS[s.id].name); this.armor[i] = null; }
+    }
+    if (this.armor.some(Boolean) || broke.length) this.changed();
+    return broke;
   }
 
   changed() { if (this.onChange) this.onChange(); }
@@ -83,12 +106,14 @@ class Inventory {
     return false;
   }
 
-  clear() { this.slots.fill(null); this.changed(); }
+  clear() { this.slots.fill(null); this.armor.fill(null); this.changed(); }
 
-  toJSON() { return { slots: this.slots, selected: this.selected }; }
+  toJSON() { return { slots: this.slots, selected: this.selected, armor: this.armor }; }
   fromJSON(o) {
     this.slots = new Array(36).fill(null);
+    this.armor = [null, null, null, null];
     if (o && o.slots) o.slots.forEach((s, i) => { if (s && ITEMS[s.id] && i < 36) this.slots[i] = s; });
+    if (o && o.armor) o.armor.forEach((s, i) => { if (s && ITEMS[s.id] && ITEMS[s.id].armor && ITEMS[s.id].armor.slot === i) this.armor[i] = s; });
     this.selected = (o && o.selected) || 0;
   }
 }
@@ -131,6 +156,24 @@ function initRecipes() {
     shaped(blk, 1, ['###', '###', '###'], { '#': item });
     shapeless(item, 9, [blk]);
   }
+  // armour (chainmail can't be crafted, like the original)
+  ARMOR_MATS.forEach((m, mi) => {
+    if (!m.item) return;
+    const k = { M: m.item }, base = I.ARMOR + mi * 4;
+    shaped(base, 1, ['MMM', 'M.M'], k);
+    shaped(base + 1, 1, ['M.M', 'MMM', 'MMM'], k);
+    shaped(base + 2, 1, ['MMM', 'M.M', 'M.M'], k);
+    shaped(base + 3, 1, ['M.M', 'M.M'], k);
+  });
+  // farming and building
+  mats.forEach((m, k) => shaped(I.WOOD_HOE + k, 1, ['MM', '.S', '.S'], { M: m, S: I.STICK }));
+  shaped(I.BREAD, 1, ['WWW'], { W: I.WHEAT });
+  shaped(I.OAK_DOOR, 3, ['##', '##', '##'], { '#': B.PLANKS });
+  shaped(B.FENCE, 3, ['#S#', '#S#'], { '#': B.PLANKS, S: I.STICK });
+  shaped(B.OAK_STAIRS, 4, ['#..', '##.', '###'], { '#': B.PLANKS });
+  shaped(B.COBBLE_STAIRS, 4, ['#..', '##.', '###'], { '#': B.COBBLE });
+  shaped(B.STONE_SLAB, 6, ['###'], { '#': B.STONE });
+  shaped(B.BOOKSHELF, 1, ['###', 'LLL', '###'], { '#': B.PLANKS, L: I.LEATHER });
 }
 
 const keyIds = v => (Array.isArray(v) ? v : [v]);
@@ -210,10 +253,12 @@ const SMELT_TIME = 10;
 function initSmelting() {
   SMELT.length = 0;
   for (const [a, b] of [[B.SAND, B.GLASS], [B.COBBLE, B.STONE], [B.IRON_ORE, I.IRON_INGOT], [B.GOLD_ORE, I.GOLD_INGOT],
-    [B.CLAY, B.BRICKS], [B.LOG, I.COAL], [I.RAW_PORK, I.COOKED_PORK], [I.RAW_BEEF, I.STEAK], [I.RAW_MUTTON, I.COOKED_MUTTON]]) SMELT.push({ in: a, out: b });
+    [B.CLAY, B.BRICKS], [B.LOG, I.COAL], [I.RAW_PORK, I.COOKED_PORK], [I.RAW_BEEF, I.STEAK], [I.RAW_MUTTON, I.COOKED_MUTTON],
+    [I.POTATO, I.BAKED_POTATO]]) SMELT.push({ in: a, out: b });
   Object.assign(FUEL, {
     [I.COAL]: 80, [B.LOG]: 15, [B.PLANKS]: 15, [B.CRAFTING_TABLE]: 15, [I.STICK]: 5, [I.BOW]: 15, [I.BOWL]: 5,
-    [I.WOOD_PICKAXE]: 10, [I.WOOD_AXE]: 10, [I.WOOD_SHOVEL]: 10, [I.WOOD_SWORD]: 10,
+    [I.WOOD_PICKAXE]: 10, [I.WOOD_AXE]: 10, [I.WOOD_SHOVEL]: 10, [I.WOOD_SWORD]: 10, [I.WOOD_HOE]: 10,
+    [B.FENCE]: 15, [B.OAK_STAIRS]: 15, [B.BOOKSHELF]: 15, [I.OAK_DOOR]: 10,
   });
   for (const w of WOOL_COLORS) FUEL[w.id] = 5;
 }

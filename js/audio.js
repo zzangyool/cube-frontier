@@ -158,7 +158,72 @@ const Sound = {
         this.noiseBurst('highpass', 2500, 0.8, 0.8, 0.3, 0, 1, d);
         this.voice(d, { type: 'square', f0: 700 * r, f1: 200 * r, dur: 0.5, gain: 0.06 });
         break;
+      // villagers: nasal "hrmm" murmurs
+      case 'villager.idle':
+        this.voice(d, { f0: 210 * r, f1: 190 * r, dur: 0.28, gain: 0.2, filter: 'bandpass', ff: 950, q: 2.2, vib: 8, vibDepth: 7, attack: 0.04 });
+        this.voice(d, { f0: 240 * r, f1: 175 * r, dur: 0.34, gain: 0.2, filter: 'bandpass', ff: 900, q: 2.2, vib: 8, vibDepth: 7, delay: 0.3, attack: 0.04 });
+        break;
+      case 'villager.no':
+        this.voice(d, { f0: 260 * r, f1: 220 * r, dur: 0.18, gain: 0.22, filter: 'bandpass', ff: 1000, q: 2, attack: 0.03 });
+        this.voice(d, { f0: 230 * r, f1: 170 * r, dur: 0.3, gain: 0.22, filter: 'bandpass', ff: 900, q: 2, delay: 0.2, attack: 0.03 });
+        break;
+      case 'villager.hurt': this.voice(d, { f0: 330 * r, f1: 240 * r, dur: 0.25, gain: 0.24, filter: 'bandpass', ff: 1200, q: 2 }); break;
+      case 'villager.death': this.voice(d, { f0: 300 * r, f1: 110 * r, dur: 0.8, gain: 0.24, filter: 'bandpass', ff: 1000, q: 2, sustain: true }); break;
+      // iron golems: clanking metal
+      case 'iron_golem.hurt':
+        this.noiseBurst('bandpass', 1800 * r, 3, 0.18, 0.55, 0, 1, d);
+        this.voice(d, { type: 'triangle', f0: 320 * r, f1: 240 * r, dur: 0.22, gain: 0.18 });
+        break;
+      case 'iron_golem.death':
+        for (let i = 0; i < 3; i++) this.noiseBurst('bandpass', 1400 - i * 300, 3, 0.3, 0.5, i * 0.18, 1, d);
+        this.voice(d, { type: 'triangle', f0: 160, f1: 60, dur: 1.0, gain: 0.25 });
+        break;
+      case 'iron_golem.attack':
+        this.noiseBurst('lowpass', 320, 1, 0.3, 0.9, 0, 0.7, d);
+        this.voice(d, { type: 'sine', f0: 95, f1: 45, dur: 0.3, gain: 0.5 });
+        break;
     }
+  },
+  door(open, x, y, z) {
+    const d = this.spatial(x, y, z, 16);
+    if (!d) return;
+    this.noiseBurst('bandpass', open ? 650 : 500, 2.5, 0.16, 0.6, 0, 1, d);
+    this.voice(d, { type: 'triangle', f0: open ? 180 : 140, f1: open ? 240 : 100, dur: 0.14, gain: 0.12 });
+  },
+  equip() {
+    if (!this.ctx) return;
+    this.noiseBurst('bandpass', 2600, 2, 0.08, 0.35);
+    this.tone(700, 0.1, 'triangle', 0.12, 1000, 0.04);
+  },
+  // looping rain hiss; muffled under a roof
+  rain(level, muffled) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.rainGain) {
+      if (level <= 0.01) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise; src.loop = true;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400;
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 300;
+      const g = ctx.createGain(); g.gain.value = 0;
+      src.connect(lp); lp.connect(hp); hp.connect(g); g.connect(this.sfx);
+      src.start();
+      this.rainSrc = src; this.rainGain = g; this.rainLp = lp;
+    }
+    this.rainGain.gain.setTargetAtTime(level * 0.2, ctx.currentTime, 0.4);
+    this.rainLp.frequency.setTargetAtTime(muffled ? 700 : 2400, ctx.currentTime, 0.3);
+    if (level <= 0.01 && this.rainGain.gain.value < 0.004) {
+      try { this.rainSrc.stop(); } catch (e) { /* already stopped */ }
+      this.rainSrc = null; this.rainGain = null; this.rainLp = null;
+    }
+  },
+  thunder(dist) {
+    if (!this.ctx) return;
+    const v = clamp(1.25 - dist / 160, 0.25, 1), delay = Math.min(2.5, dist / 110);
+    if (dist < 24) this.noiseBurst('highpass', 1800, 0.7, 0.3, 0.6 * v, 0);
+    this.noiseBurst('lowpass', 200, 0.8, 3.4, 0.95 * v, delay, 0.35);
+    this.noiseBurst('lowpass', 520, 0.7, 1.4, 0.55 * v, delay + 0.05, 0.6);
+    this.tone(55, 2.6, 'sine', 0.45 * v, 30, delay);
   },
   bow(dest) {
     if (!this.ctx) return;

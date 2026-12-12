@@ -2,6 +2,8 @@
 // ===== Game: renderer, loop, chunk streaming, block interaction, saving =====
 
 const REACH = 5;
+const MODE_ORDER = ['survival', 'creative', 'spectator'];
+const MODE_NAMES = { survival: '서바이벌', creative: '크리에이티브', spectator: '관전' };
 
 function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist) {
   let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
@@ -14,9 +16,8 @@ function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist) {
   for (let i = 0; i < 200 && t <= maxDist; i++) {
     const b = world.getBlock(x, y, z);
     if (b > 0 && B_TARGET[b]) {
-      const r = B_RENDER[b];
-      if (r === R_CROSS || r === R_TORCH) {
-        const box = r === R_CROSS ? [0.15, 0, 0.15, 0.85, 0.8, 0.85] : [0.38, 0, 0.38, 0.62, 0.72, 0.62];
+      const box = B_BOX[b];
+      if (box) {
         if (rayBox(ox - x, oy - y, oz - z, dx, dy, dz, box, maxDist)) return { x, y, z, nx, ny, nz, id: b, dist: t };
       } else return { x, y, z, nx, ny, nz, id: b, dist: t };
     }
@@ -45,6 +46,9 @@ class Game {
     this.settings = SaveManager.loadSettings();
     const params = new URLSearchParams(location.search);
     this.noLock = params.has('nolock');
+    // fog by straight-line distance from the eye (like the terrain shader), not by depth, so mobs,
+    // items and players fade out exactly where the land around them does
+    THREE.ShaderChunk.fog_vertex = THREE.ShaderChunk.fog_vertex.replace('- mvPosition.z', 'length( mvPosition.xyz )');
 
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('test') });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -70,6 +74,8 @@ class Game {
     this.flashes = [];
     this.shake = 0;
     this.hand = new Hand(this);
+    this.weather = new Weather(this);
+    this.cropT = 0;
 
     // selection outline + crack overlay
     const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004));
@@ -172,6 +178,7 @@ class Game {
     this.inventory = new Inventory();
     this.inventory.onChange = () => this.ui.updateHotbar();
     this.time = data.time ?? 0.03;
+    this.weather.reset(data.weather);
     this.needSpawn = !data.player;
     if (data.player) {
       this.player.fromJSON(data.player);
@@ -205,6 +212,7 @@ class Game {
     this.ui.clearChat();
     this.particles.clear();
     this.bigParticles.clear();
+    this.weather.clear();
     for (const f of this.flashes) { this.scene.remove(f.mesh); f.mesh.material.dispose(); }
     this.flashes = [];
     this.furnaces = new Map();
@@ -222,6 +230,7 @@ class Game {
       version: 1, id: d.id, name: d.name, seed: d.seed, seedText: d.seedText, mode: this.mode, created: d.created,
       time: this.time, player: this.player.toJSON(), inventory: this.inventory.toJSON(), mods: this.world.serializeMods(),
       mobs: this.mobs.serialize(), furnaces: Object.fromEntries(this.furnaces), lanPlayers: d.lanPlayers || {},
+      weather: this.weather.toJSON(),
     };
   }
 
@@ -317,11 +326,89 @@ class Game {
     this.ui.showChatInput(false);
     this.state = 'playing';
     text = (text || '').trim();
-    if (text) {
+    if (text.startsWith('/')) this.runCommand(text);
+    else if (text) {
       if (this.net) this.net.chat(text);
       else this.ui.chatLine(`<${this.settings.playerName || '나'}> ${text}`);
     }
     this.requestLock();
+  }
+
+  // ---------- game modes ----------
+  // G: survival -> creative -> spectator -> survival, right where the player is
+  setMode(mode, quiet) {
+    if (!MODE_NAMES[mode] || mode === this.mode) return;
+    const p = this.player, was = this.mode;
+    this.mode = mode;
+    if (mode === 'spectator') { p.flying = true; p.vel.y = 0; this.mouse.left = this.mouse.right = false; this.bowCharge = 0; this.hand.pull = 0; }
+    else {
+      if (was === 'spectator') p.unstick();          // don't end up inside a wall
+      if (mode === 'survival') { p.flying = false; p.fallPeak = null; }
+    }
+    p.invuln = 0.5;
+    this.breakProgress = 0; this.eatTimer = 0;
+    this.ui.updateModeUI();
+    if (!quiet) this.ui.toast(`게임 모드: ${MODE_NAMES[mode]}`);
+  }
+
+  cycleMode() { this.setMode(MODE_ORDER[(MODE_ORDER.indexOf(this.mode) + 1) % MODE_ORDER.length]); }
+
+  // ---------- chat commands ----------
+  runCommand(text) {
+    const ui = this.ui, a = text.slice(1).trim().split(/\s+/), cmd = (a[0] || '').toLowerCase();
+    const say = t => ui.chatLine(t, 'sys');
+    const authority = !this.net || this.net.isHost;
+    const hostOnly = () => { if (!authority) say('방장만 쓸 수 있는 명령어입니다.'); return authority; };
+    const p = this.player;
+    switch (cmd) {
+      case 'gamemode': case 'gm': {
+        const m = { survival: 'survival', s: 'survival', 0: 'survival', creative: 'creative', c: 'creative', 1: 'creative', spectator: 'spectator', sp: 'spectator', 3: 'spectator' }[(a[1] || '').toLowerCase()];
+        if (!m) { say('사용법: /gamemode survival | creative | spectator'); return; }
+        this.setMode(m);
+        return;
+      }
+      case 'time': {
+        if (!hostOnly()) return;
+        const v = (a[1] === 'set' ? a[2] : a[1]) || '';
+        const t = { day: 0.02, morning: 0.02, noon: 0.25, sunset: 0.48, night: 0.55, midnight: 0.75 }[v.toLowerCase()];
+        const n = t !== undefined ? t : /^\d+$/.test(v) ? (parseInt(v, 10) % 24000) / 24000 : null;
+        if (n === null) { say('사용법: /time set day | noon | night | midnight | 0~24000'); return; }
+        this.time = n;
+        say(`시간을 바꿨습니다 (하루 ${DAY_LENGTH / 60}분)`);
+        return;
+      }
+      case 'weather': {
+        if (!hostOnly()) return;
+        const k = (a[1] || '').toLowerCase();
+        if (!['clear', 'rain', 'thunder'].includes(k)) { say('사용법: /weather clear | rain | thunder'); return; }
+        this.weather.set(k);
+        say({ clear: '날씨: 맑음', rain: '날씨: 비', thunder: '날씨: 뇌우' }[k]);
+        return;
+      }
+      case 'locate': {
+        const v = this.world.villages.locate(Math.floor(p.pos.x), Math.floor(p.pos.z));
+        say(v ? `가장 가까운 마을: X ${v.x}, Z ${v.z} (약 ${v.dist}블록)  /tp ${v.x} ${v.y + 1} ${v.z - 6}` : '가까운 곳에 마을이 없습니다.');
+        return;
+      }
+      case 'tp': {
+        const n = a.slice(1, 4).map(Number);
+        if (n.length < 3 || n.some(x => !Number.isFinite(x))) { say('사용법: /tp x y z'); return; }
+        p.pos.set(n[0] + 0.5, clamp(n[1], 1, CH + 20), n[2] + 0.5);
+        p.vel.set(0, 0, 0); p.fallPeak = null;
+        say(`${n[0]}, ${n[1]}, ${n[2]}(으)로 이동했습니다`);
+        return;
+      }
+      case 'summon': {
+        const type = a[1];
+        if (!MOB_DEFS[type]) { say(`사용법: /summon ${MOB_TYPES.join(' | ')}`); return; }
+        this.mobs.spawnMob(type, p.pos.x - Math.sin(p.yaw) * 2, p.pos.y, p.pos.z - Math.cos(p.yaw) * 2);
+        return;
+      }
+      case 'help': case '?':
+        say('명령어: /gamemode, /time set, /weather, /locate village, /tp x y z, /summon');
+        return;
+    }
+    say(`알 수 없는 명령어: /${cmd}  (/help)`);
   }
 
   // ---------- chunk streaming ----------
@@ -542,10 +629,11 @@ class Game {
     this.state = 'dead';
     Sound.death();
     const p = this.player.pos;
-    for (const s of this.inventory.slots) {
+    for (const s of [...this.inventory.slots, ...this.inventory.armor]) {
       if (s) this.spawnItem(s, p.x, p.y + 1, p.z, (Math.random() - 0.5) * 6, 3 + Math.random() * 3, (Math.random() - 0.5) * 6);
     }
     this.inventory.slots.fill(null);
+    this.inventory.armor.fill(null);
     this.inventory.changed();
     this.mouse.left = this.mouse.right = false;
     if (document.pointerLockElement) document.exitPointerLock();
@@ -673,9 +761,11 @@ class Game {
     if (st === 'playing') {
       this.keys[code] = true;
       if (e.repeat) return;
+      const spec = this.mode === 'spectator';
       if (code.startsWith('Digit')) { const n = +code.slice(5); if (n >= 1 && n <= 9) this.selectSlot(n - 1); }
-      else if (code === 'KeyE') this.openInventory(null);
-      else if (code === 'KeyQ') this.dropHeld(e.ctrlKey);
+      else if (code === 'KeyE') { if (!spec) this.openInventory(null); }
+      else if (code === 'KeyQ') { if (!spec) this.dropHeld(e.ctrlKey); }
+      else if (code === 'KeyG') this.cycleMode();
       else if (code === 'F3') this.ui.toggleDebug();
       else if (code === 'KeyT' || code === 'Enter') { e.preventDefault(); this.openChat(); }
       else if (code === 'KeyF' && this.mode === 'creative') this.toggleFly();
@@ -697,6 +787,7 @@ class Game {
     if (this.state !== 'playing') return;
     if (!this.locked) { this.requestLock(); return; }
     Sound.init();
+    if (this.mode === 'spectator') return;   // spectators only watch
     if (e.button === 0) {
       this.mouse.left = true;
       this.hand.doSwing();
@@ -730,7 +821,7 @@ class Game {
 
   pickBlock() {
     if (this.mode !== 'creative' || !this.target) return;
-    const id = this.target.id === B.FURNACE_LIT ? B.FURNACE : this.target.id;
+    const id = BLOCKS[this.target.id].pick || (this.target.id === B.FURNACE_LIT ? B.FURNACE : this.target.id);
     const inv = this.inventory;
     for (let i = 0; i < 9; i++) if (inv.slots[i] && inv.slots[i].id === id) { this.selectSlot(i); return; }
     let slot = inv.selected;
@@ -794,7 +885,13 @@ class Game {
     const tool = explosion ? null : this.heldTool();
     if (tool && tool.type === 'shears' && (id === B.LEAVES || id === B.TALL_GRASS)) return [[id, 1]];
     if (id === B.GRAVEL && Math.random() < 0.1) return [[I.FLINT, 1]];
-    if (id === B.TALL_GRASS) return [];
+    if (id === B.TALL_GRASS) return Math.random() < 0.125 ? [[I.SEEDS, 1]] : [];
+    if (def.crop) {
+      const c = def.crop, ripe = c.stage === 3;
+      if (c.base === B.WHEAT0) return ripe ? [[I.WHEAT, 1], [I.SEEDS, rnd(1, 3)]] : [[I.SEEDS, 1]];
+      return [[c.seed, ripe ? rnd(2, 4) : 1]];
+    }
+    if (def.door) return def.door.top ? [] : [[I.OAK_DOOR, 1]];
     if (id === B.LEAVES) {
       const out = [];
       if (Math.random() < 0.08) out.push([I.APPLE, 1]);
@@ -806,6 +903,11 @@ class Game {
   }
 
   breakBlock(hit, survival) {
+    // a door is broken from its lower half (the upper half goes with it)
+    if (B_DOOR[hit.id] && BLOCKS[hit.id].door.top) {
+      const below = this.world.getBlock(hit.x, hit.y - 1, hit.z);
+      if (below > 0 && B_DOOR[below]) hit = Object.assign({}, hit, { y: hit.y - 1, id: below });
+    }
     const { x, y, z, id } = hit;
     const def = BLOCKS[id];
     if (id === B.FURNACE || id === B.FURNACE_LIT) this.removeFurnace(x, y, z);
@@ -840,11 +942,19 @@ class Game {
     const above = w.getBlock(x, y + 1, z);
     if (above > 0 && BLOCKS[above].needsSupport) {
       w.setBlock(x, y + 1, z, B.AIR);
-      if (survival && BLOCKS[above].drop !== null) this.spawnItem({ id: BLOCKS[above].drop, count: 1 }, x + 0.5, y + 1.3, z + 0.5);
+      if (survival) for (const [did, n] of this.dropsFor(above, true)) this.spawnItem({ id: did, count: n }, x + 0.5, y + 1.3, z + 0.5);
       this.particles.burst(above, x, y + 1, z, 8, 1);
       this.onBlockRemoved(x, y + 1, z, survival, depth + 1);
     } else if (above > 0 && BLOCKS[above].falls) {
       this.fallBlock(x, y + 1, z, survival, depth + 1);
+    }
+    // torches on the sides of the removed block fall off
+    for (let f = 0; f < 4; f++) {
+      const tx = x - FACE_DIRS[f][0], tz = z - FACE_DIRS[f][1];
+      if (w.getBlock(tx, y, tz) !== B.WALL_TORCH + f) continue;
+      w.setBlock(tx, y, tz, B.AIR);
+      if (survival) this.spawnItem({ id: B.TORCH, count: 1 }, tx + 0.5, y + 0.4, tz + 0.5);
+      this.particles.burst(B.TORCH, tx, y, tz, 5, 1);
     }
   }
 
@@ -861,13 +971,97 @@ class Game {
     this.onBlockRemoved(x, y, z, survival, depth + 1);
   }
 
+  // the horizontal direction the player looks in, as a facing (0 -Z, 1 +X, 2 +Z, 3 -X)
+  lookFacing() {
+    const dx = -Math.sin(this.player.yaw), dz = -Math.cos(this.player.yaw);
+    return Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 1 : 3) : (dz > 0 ? 2 : 0);
+  }
+
+  // armour: right-click puts it on (swapping with what's worn)
+  equipHeld() {
+    const inv = this.inventory, held = inv.held, a = ITEMS[held.id].armor;
+    const worn = inv.armor[a.slot];
+    inv.armor[a.slot] = held;
+    inv.slots[inv.selected] = worn;
+    inv.changed();
+    Sound.equip();
+    this.hand.doSwing();
+    return true;
+  }
+
+  useSpawnEgg(hit, held) {
+    const type = ITEMS[held.id].egg, def = MOB_DEFS[type];
+    let x = hit.x + 0.5, y = hit.y, z = hit.z + 0.5;
+    if (!BLOCKS[hit.id].replaceable) { x += hit.nx; y += hit.ny; z += hit.nz; }
+    if (hit.ny < 0) y -= Math.ceil(def.h) - 1;
+    this.mobs.spawnMob(type, x, y, z);
+    if (def.hostile && this.difficulty === 0) this.ui.toast('평화로움 난이도에서는 몬스터가 바로 사라집니다');
+    this.hand.doSwing();
+    if (this.mode !== 'creative') this.inventory.consumeHeld();
+    return true;
+  }
+
+  useHoe(hit) {
+    const w = this.world;
+    if ((hit.id !== B.GRASS && hit.id !== B.DIRT) || hit.ny < 0) return false;
+    const up = w.getBlock(hit.x, hit.y + 1, hit.z);
+    if (up !== B.AIR && up !== B.TALL_GRASS) return false;
+    if (up === B.TALL_GRASS) w.setBlock(hit.x, hit.y + 1, hit.z, B.AIR);
+    w.setBlock(hit.x, hit.y, hit.z, B.FARMLAND);
+    Sound.place('dirt');
+    this.particles.burst(B.DIRT, hit.x, hit.y + 0.6, hit.z, 6, lightBrightness(w, hit.x + 0.5, hit.y + 1.2, hit.z + 0.5, this.sky.daylight), 0.9);
+    this.hand.doSwing();
+    if (this.mode !== 'creative' && this.inventory.damageHeld()) { Sound.break('wood'); this.ui.toast('도구가 부서졌습니다!'); }
+    return true;
+  }
+
+  // seeds, carrots and potatoes go onto farmland
+  plant(hit, held) {
+    const w = this.world;
+    if (hit.id !== B.FARMLAND || hit.ny !== 1 || w.getBlock(hit.x, hit.y + 1, hit.z) !== B.AIR) return false;
+    w.setBlock(hit.x, hit.y + 1, hit.z, ITEMS[held.id].plant);
+    Sound.place('grass');
+    this.hand.doSwing();
+    if (this.mode !== 'creative') this.inventory.consumeHeld();
+    return true;
+  }
+
+  // two blocks of door, hinged towards the player
+  placeDoor(hit) {
+    const w = this.world, p = this.player;
+    if (hit.ny !== 1 && !BLOCKS[hit.id].replaceable) return false;
+    const x = hit.x, z = hit.z, y = BLOCKS[hit.id].replaceable ? hit.y : hit.y + 1;
+    const below = w.getBlock(x, y - 1, z);
+    if (!(below > 0 && B_SOLID[below]) || y + 1 >= CH) return false;
+    if (!this.isReplaceable(w.getBlock(x, y, z)) || !this.isReplaceable(w.getBlock(x, y + 1, z))) return false;
+    if (p.intersectsBlock(x, y, z) || p.intersectsBlock(x, y + 1, z) || this.mobs.intersectsBlock(x, y, z) || this.mobs.intersectsBlock(x, y + 1, z)) return false;
+    const f = (this.lookFacing() + 2) & 3;
+    w.setBlock(x, y, z, doorId(f, false, false));
+    w.setBlock(x, y + 1, z, doorId(f, false, true));
+    Sound.place('wood');
+    this.hand.doSwing();
+    if (this.mode !== 'creative') this.inventory.consumeHeld();
+    return true;
+  }
+
   tryPlace() {
     const hit = this.target;
     if (!hit) return false;
     const w = this.world, p = this.player;
     if (hit.id === B.CRAFTING_TABLE) { this.openInventory('table'); return true; }
     if (hit.id === B.FURNACE || hit.id === B.FURNACE_LIT) { this.openInventory('furnace', hit); return true; }
+    if (B_DOOR[hit.id]) {
+      const open = !BLOCKS[hit.id].door.open;
+      if (w.setDoor(hit.x, hit.y, hit.z, open)) { Sound.door(open, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5); this.hand.doSwing(); }
+      return true;
+    }
     const held = this.inventory.held;
+    const hd = held && ITEMS[held.id];
+    if (hd && hd.armor) return this.equipHeld();
+    if (hd && hd.egg) return this.useSpawnEgg(hit, held);
+    if (hd && hd.tool && hd.tool.type === 'hoe') return this.useHoe(hit);
+    if (hd && hd.plant && hit.id === B.FARMLAND) return this.plant(hit, held);
+    if (held && held.id === I.OAK_DOOR) return this.placeDoor(hit);
     if (held && held.id === I.FLINT_AND_STEEL) {
       if (hit.id !== B.TNT) return false;
       this.igniteTNT(hit.x, hit.y, hit.z);
@@ -883,15 +1077,24 @@ class Game {
     if (py < 1 || py >= CH) return false;
     const cur = w.getBlock(px, py, pz);
     if (cur < 0 || !this.isReplaceable(cur)) return false;
-    const nd = BLOCKS[held.id];
+    let id = held.id;
+    // stairs face away from the player; a torch on the side of a block hangs on the wall
+    if (B_RENDER[id] === R_STAIRS) id += this.lookFacing();
+    if (id === B.TORCH && hit.ny === 0 && !BLOCKS[hit.id].replaceable) {
+      const f = FACE_DIRS.findIndex(d => d[0] === -hit.nx && d[1] === -hit.nz);
+      if (!B_OPAQUE[hit.id]) return false;
+      id = B.WALL_TORCH + f;
+    }
+    const nd = BLOCKS[id];
     if (nd.solid && (p.intersectsBlock(px, py, pz) || this.mobs.intersectsBlock(px, py, pz) || (this.net && this.net.playerAt(px, py, pz)))) return false;
     if (nd.needsSupport) {
       const below = w.getBlock(px, py - 1, pz);
       if (!(below > 0 && B_OPAQUE[below])) return false;
-      if (nd.render === R_CROSS && held.id !== B.MUSHROOM_RED && held.id !== B.MUSHROOM_BROWN && below !== B.GRASS && below !== B.DIRT) return false;
+      if (nd.render === R_CROSS && id !== B.MUSHROOM_RED && id !== B.MUSHROOM_BROWN && below !== B.GRASS && below !== B.DIRT) return false;
     }
-    w.setBlock(px, py, pz, held.id);
-    this.spawnPlaceFx(px, py, pz, held.id);
+    w.setBlock(px, py, pz, id);
+    if (nd.solid && w.getBlock(px, py - 1, pz) === B.FARMLAND) w.setBlock(px, py - 1, pz, B.DIRT);
+    this.spawnPlaceFx(px, py, pz, id);
     Sound.place(nd.mat);
     this.hand.doSwing();
     if (this.mode !== 'creative') this.inventory.consumeHeld();
@@ -901,7 +1104,17 @@ class Game {
 
   // bone meal on a grass block grows tall grass and flowers around it
   useBoneMeal(hit) {
-    const w = this.world;
+    const w = this.world, crop = BLOCKS[hit.id].crop;
+    if (crop) {
+      // crops grow a stage or two
+      if (crop.stage >= 3) return false;
+      w.setBlock(hit.x, hit.y, hit.z, crop.base + Math.min(3, crop.stage + rnd(1, 2)));
+      for (let i = 0; i < 8; i++) this.particles.emit(hit.x + Math.random(), hit.y + 0.3 + Math.random() * 0.6, hit.z + Math.random(), 0.45, 0.9, 0.35, 0, 0.6, 0, 0.8, -0.5);
+      Sound.place('grass');
+      this.hand.doSwing();
+      if (this.mode !== 'creative') this.inventory.consumeHeld();
+      return true;
+    }
     if (hit.id !== B.GRASS || w.getBlock(hit.x, hit.y + 1, hit.z) !== B.AIR) return false;
     let grown = 0;
     for (let i = 0; i < 40; i++) {
@@ -1017,6 +1230,12 @@ class Game {
 
   updateInteraction(dt) {
     const p = this.player, cam = this.camera;
+    if (this.mode === 'spectator') {
+      this.target = null; this.targetMob = null;
+      this.selection.visible = false; this.crack.visible = false;
+      this.breakProgress = 0; this.eatTimer = 0;
+      return;
+    }
     const dir = new THREE.Vector3();
     cam.getWorldDirection(dir);
     const reach = this.mode === 'creative' ? REACH + 1 : REACH;
@@ -1028,11 +1247,10 @@ class Game {
     if (this.targetMob) hit = null;
     this.target = hit;
     if (hit) {
-      const r = B_RENDER[hit.id];
+      const bx = B_BOX[hit.id] || [0, 0, 0, 1, 1, 1];
       this.selection.visible = true;
-      if (r === R_CROSS) { this.selection.scale.set(0.7, 0.8, 0.7); this.selection.position.set(hit.x + 0.5, hit.y + 0.4, hit.z + 0.5); }
-      else if (r === R_TORCH) { this.selection.scale.set(0.25, 0.72, 0.25); this.selection.position.set(hit.x + 0.5, hit.y + 0.36, hit.z + 0.5); }
-      else { this.selection.scale.set(1, 1, 1); this.selection.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5); }
+      this.selection.scale.set(bx[3] - bx[0], bx[4] - bx[1], bx[5] - bx[2]);
+      this.selection.position.set(hit.x + (bx[0] + bx[3]) / 2, hit.y + (bx[1] + bx[4]) / 2, hit.z + (bx[2] + bx[5]) / 2);
     } else this.selection.visible = false;
 
     const creative = this.mode === 'creative';
@@ -1090,15 +1308,26 @@ class Game {
     this.bowCharge = 0; this.hand.pull = 0;
     if (this.mouse.right && this.targetMob && this.placeCooldown <= 0) {
       this.placeCooldown = 0.25;
-      if (held && held.id === I.SHEARS && this.targetMob.shear()) {
+      const m = this.targetMob;
+      if (held && held.id === I.SHEARS && m.shear()) {
         this.hand.doSwing();
         if (!creative && this.inventory.damageHeld()) { Sound.break('wood'); this.ui.toast('도구가 부서졌습니다!'); }
         this.mouse.right = false;
         return;
       }
+      if (m.def.villager) {
+        // villagers look at you and grumble (there's nothing to trade)
+        m.lookAt(p.pos.x, p.eyeY, p.pos.z); m.lookT = 2;
+        Sound.mob('villager', 'no', m.pos.x, m.eyeY, m.pos.z);
+        this.ui.showItemName(`${MOB_DEFS.villager.name} (${(VILLAGER_JOBS[m.color] || VILLAGER_JOBS[0]).name})`);
+        this.mouse.right = false;
+        return;
+      }
     }
     if (this.mouse.right) {
-      const interactTarget = hit && (hit.id === B.CRAFTING_TABLE || hit.id === B.FURNACE || hit.id === B.FURNACE_LIT);
+      const hd = held && ITEMS[held.id];
+      const interactTarget = hit && (hit.id === B.CRAFTING_TABLE || hit.id === B.FURNACE || hit.id === B.FURNACE_LIT || B_DOOR[hit.id] ||
+        (hd && hd.plant && hit.id === B.FARMLAND));
       if (food && !creative && !interactTarget && (p.hunger < 20 || ITEMS[held.id].golden)) {
         this.eatTimer = (this.eatTimer || 0) + dt;
         this.eatSoundT = (this.eatSoundT || 0) - dt;
@@ -1116,7 +1345,8 @@ class Game {
           this.mouse.right = false;
         }
       } else if (this.placeCooldown <= 0) {
-        if (this.tryPlace()) this.placeCooldown = 0.22;
+        const once = (hit && B_DOOR[hit.id]) || (hd && (hd.armor || hd.egg));   // one use per click
+        if (this.tryPlace()) { this.placeCooldown = 0.22; if (once) this.mouse.right = false; }
         else this.placeCooldown = 0.1;
         if (this.state !== 'playing') this.mouse.right = false;
       }
@@ -1206,6 +1436,8 @@ class Game {
       this.bigParticles.update(dt, this.world);
       this.updateFlashes(dt);
       this.tickFurnaces(dt);
+      this.weather.update(dt);
+      if (!this.net || this.net.isHost) this.tickCrops(dt);
       if (st === 'inventory') this.ui.tickContainer();
       this.updateFx(dt);
       this.autosaveTimer += dt;
@@ -1235,18 +1467,21 @@ class Game {
     // sky / fog / light
     const headBlock = this.world.getBlock(Math.floor(cam.position.x), Math.floor(cam.position.y), Math.floor(cam.position.z));
     const underwater = headBlock === B.WATER, inLava = headBlock === B.LAVA;
-    this.sky.update(this.time, cam.position, dt, R, underwater);
+    const wx = this.weather;
+    this.sky.update(this.time, cam.position, dt, R, underwater, wx);
     const u = this.mats.shared;
     u.daylight.value = this.sky.daylight;
-    let fogCol = this.sky.fogColor, fogFar = R * CS - 6, fogNear = fogFar * 0.55;
+    // the same fog for the land and for everything on it (mobs, items, players, particles)
+    let fogCol = this.sky.fogColor, fogFar = (R * CS - 6) * (1 - 0.3 * wx.rain), fogNear = fogFar * (0.55 - 0.25 * wx.rain);
     if (underwater) { fogNear = 1; fogFar = 26; }
     if (inLava) { fogCol = new THREE.Color(0xd04010); fogNear = 0.2; fogFar = 2.5; }
     u.fogColor.value.copy(fogCol);
     u.fogNear.value = fogNear; u.fogFar.value = fogFar;
     this.scene.fog.color.copy(fogCol);
-    this.scene.fog.near = underwater ? 1 : R * CS * 0.9;
-    this.scene.fog.far = underwater ? 30 : R * CS * 2.6;
+    this.scene.fog.near = fogNear;
+    this.scene.fog.far = fogFar;
     this.renderer.setClearColor(fogCol);
+    wx.updateVisuals(dt, cam.position, underwater);
 
     // hand
     const held = this.inventory.held;
@@ -1261,6 +1496,27 @@ class Game {
     const r = this.renderer;
     r.clear();
     r.render(this.scene, this.camera);
-    if (this.state !== 'dead' && this.ui.hudVisible) this.hand.render(r, this.camera.aspect);
+    if (this.state !== 'dead' && this.ui.hudVisible && this.mode !== 'spectator') this.hand.render(r, this.camera.aspect);
+  }
+
+  // crops near players grow a stage now and then (about 1.5 minutes a stage in daylight or torchlight)
+  tickCrops(dt) {
+    this.cropT += dt;
+    if (this.cropT < 1) return;
+    this.cropT = 0;
+    const w = this.world, players = this.allPlayers();
+    for (const c of w.chunks.values()) {
+      if (!c.crops.size || !c.light) continue;
+      const mx = c.cx * CS + 8, mz = c.cz * CS + 8;
+      if (!players.some(p => Math.abs(p.pos.x - mx) < SIM_DIST && Math.abs(p.pos.z - mz) < SIM_DIST)) continue;
+      for (const i of c.crops) {
+        const id = c.blocks[i], d = BLOCKS[id];
+        if (!d || !d.crop) { c.crops.delete(i); continue; }
+        if (d.crop.stage >= 3 || Math.random() > 1 / 90) continue;
+        const l = c.light[i];
+        if (Math.max((l >> 4) * this.sky.daylight, l & 15) < 8) continue;
+        w.setBlock(c.cx * CS + (i & 15), i >> 8, c.cz * CS + ((i >> 4) & 15), id + 1);
+      }
+    }
   }
 }

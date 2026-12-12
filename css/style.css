@@ -152,6 +152,15 @@ table.keys td:first-child { color: #ffe070; font-weight: 800; width: 40%; white-
 #bottom-hud { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: stretch; }
 #status-row { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 4px; padding: 0 2px; }
 .right-col { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.left-col { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+#armor-bar:empty { display: none; }
+/* spectators: no hotbar, bars or crosshair */
+#hud.spectator #bottom-hud, #hud.spectator #crosshair, #hud.spectator #attack-ind { display: none; }
+.armor-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.armor-row .inv-title { margin: 0; }
+.slot-grid.armor { grid-template-columns: repeat(4, 44px); }
+#armor-points { font-size: 13px; font-weight: 800; color: #3f3f3f; }
+.slot-icon.armor-ghost { opacity: 0.35; filter: none; }
 .icon-row { display: flex; gap: 0; height: 18px; }
 .icon-row.rtl { flex-direction: row-reverse; }
 .icon-row img { width: 18px; height: 18px; margin-right: 0; }

@@ -229,7 +229,23 @@ function meshChunk(world, chunk) {
         } else if (rt === R_CROSS) {
           emitCross(geoOpaque, lx, y, lz, i, B_FACES[b][0]);
         } else if (rt === R_TORCH) {
-          emitTorch(geoOpaque, lx, y, lz, i, B_FACES[b][0]);
+          emitTorch(geoOpaque, lx, y, lz, i, B_FACES[b][0], -1);
+        } else if (rt === R_WTORCH) {
+          emitTorch(geoOpaque, lx, y, lz, i, B_FACES[b][0], BLOCKS[b].facing);
+        } else if (rt === R_CROP) {
+          emitCrop(geoOpaque, lx, y, lz, i, B_FACES[b][0]);
+        } else if (rt === R_FENCE) {
+          const tiles = B_FACES[b];
+          emitBox(geoOpaque, lx, y, lz, i, top, [6 / 16, 0, 6 / 16, 10 / 16, 1, 10 / 16], tiles);
+          // bars towards neighbouring fences and solid blocks
+          for (let f = 0; f < 4; f++) {
+            const n = i + (f === 0 ? -RW : f === 1 ? 1 : f === 2 ? RW : -1), nb = rBlocks[n];
+            if (nb !== B.FENCE && !(B_OPAQUE[nb] && B_SOLID[nb])) continue;
+            emitBox(geoOpaque, lx, y, lz, i, top, rotBox([7 / 16, 6 / 16, 0, 9 / 16, 9 / 16, 6 / 16], f), tiles);
+            emitBox(geoOpaque, lx, y, lz, i, top, rotBox([7 / 16, 12 / 16, 0, 9 / 16, 15 / 16, 6 / 16], f), tiles);
+          }
+        } else if (rt === R_STAIRS || rt === R_DOOR || rt === R_SLAB) {
+          for (const bx of shapeBoxes(b)) emitBox(geoOpaque, lx, y, lz, i, top, bx, B_FACES[b]);
         }
       }
     }
@@ -302,13 +318,18 @@ function emitCross(out, x, y, z, i, tile) {
   }
 }
 
-function emitTorch(out, x, y, z, i, tile) {
+// standing torch (wall < 0) or one leaning out from the wall on side `wall` (a facing)
+function emitTorch(out, x, y, z, i, tile, wall) {
   const t = tileUV(tile), s = rSky[i] / 15;
   const px = 1 / ATLAS_PX;
   const tu0 = t.col * 16 * px, tvBottom = t.v0;
   const u0 = tu0 + 7 * px, u1 = tu0 + 9 * px;
   const v0 = tvBottom + UV_EPS, v1 = tvBottom + 11 * px;
-  const x0 = x + 7 / 16, x1 = x + 9 / 16, z0 = z + 7 / 16, z1 = z + 9 / 16, y0 = y, y1 = y + 11 / 16;
+  const x0 = 7 / 16, x1 = 9 / 16, z0 = 7 / 16, z1 = 9 / 16, y0 = 0, y1 = 11 / 16;
+  // wall torch: foot against the wall, 3.5 px up, the top tilted away from it
+  const dx = wall >= 0 ? FACE_DIRS[wall][0] : 0, dz = wall >= 0 ? FACE_DIRS[wall][1] : 0;
+  const lift = wall >= 0 ? 3.5 / 16 : 0, lean = 0.42;
+  const V = (vx, vy, vz, u, v) => out.vert(x + vx + dx * (7 / 16 - vy * lean), y + vy + lift, z + vz + dz * (7 / 16 - vy * lean), u, v, s, 1, 1);
   out.ensure(20);
   const sides = [
     [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
@@ -317,19 +338,75 @@ function emitTorch(out, x, y, z, i, tile) {
     [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
   ];
   for (const q of sides) {
-    out.vert(q[0][0], q[0][1], q[0][2], u0, v0, s, 1, 1);
-    out.vert(q[1][0], q[1][1], q[1][2], u1, v0, s, 1, 1);
-    out.vert(q[2][0], q[2][1], q[2][2], u1, v1, s, 1, 1);
-    out.vert(q[3][0], q[3][1], q[3][2], u0, v1, s, 1, 1);
+    V(q[0][0], q[0][1], q[0][2], u0, v0);
+    V(q[1][0], q[1][1], q[1][2], u1, v0);
+    V(q[2][0], q[2][1], q[2][2], u1, v1);
+    V(q[3][0], q[3][1], q[3][2], u0, v1);
     out.quadIdx(false);
   }
   // top (flame)
   const fv0 = tvBottom + 9 * px, fv1 = tvBottom + 11 * px - UV_EPS;
-  out.vert(x0, y1, z1, u0, fv0, s, 1, 1);
-  out.vert(x1, y1, z1, u1, fv0, s, 1, 1);
-  out.vert(x1, y1, z0, u1, fv1, s, 1, 1);
-  out.vert(x0, y1, z0, u0, fv1, s, 1, 1);
+  V(x0, y1, z1, u0, fv0);
+  V(x1, y1, z1, u1, fv0);
+  V(x1, y1, z0, u1, fv1);
+  V(x0, y1, z0, u0, fv1);
   out.quadIdx(false);
+}
+
+// crops: four planes in a # pattern, seen from both sides
+function emitCrop(out, x, y, z, i, tile) {
+  const t = tileUV(tile), s = rSky[i] / 15, bl = rBlk[i] / 15;
+  const u0 = t.u0 + UV_EPS, u1 = t.u1 - UV_EPS, v0 = t.v0 + UV_EPS, v1 = t.v1 - UV_EPS;
+  out.ensure(32);
+  const quad = (p) => {
+    out.vert(x + p[0][0], y + p[0][1], z + p[0][2], u0, v0, s, bl, 0.9);
+    out.vert(x + p[1][0], y + p[1][1], z + p[1][2], u1, v0, s, bl, 0.9);
+    out.vert(x + p[2][0], y + p[2][1], z + p[2][2], u1, v1, s, bl, 0.9);
+    out.vert(x + p[3][0], y + p[3][1], z + p[3][2], u0, v1, s, bl, 0.9);
+    out.quadIdx(false);
+  };
+  for (const k of [0.25, 0.75]) {
+    for (const p of [
+      [[k, 0, 0], [k, 0, 1], [k, 1, 1], [k, 1, 0]], [[k, 0, 1], [k, 0, 0], [k, 1, 0], [k, 1, 1]],
+      [[0, 0, k], [1, 0, k], [1, 1, k], [0, 1, k]], [[1, 0, k], [0, 0, k], [0, 1, k], [1, 1, k]],
+    ]) quad(p);
+  }
+}
+
+// an axis-aligned box inside the cell (block units). A face on the cell's border is left out when the
+// neighbour there is opaque; faces take the light of the cell or of the open neighbour they face.
+function emitBox(out, lx, y, lz, i, top, bx, tiles) {
+  const x0 = bx[0], y0 = bx[1], z0 = bx[2], x1 = bx[3], y1 = bx[4], z1 = bx[5];
+  out.ensure(24);
+  for (let f = 0; f < 6; f++) {
+    const edge = f === 0 ? x1 >= 1 : f === 1 ? x0 <= 0 : f === 2 ? y1 >= 1 : f === 3 ? y0 <= 0 : f === 4 ? z1 >= 1 : z0 <= 0;
+    let sky = rSky[i], blk = rBlk[i];
+    if (edge) {
+      const ny = f === 2 ? y + 1 : f === 3 ? y - 1 : y;
+      if (ny < 0) continue;
+      if (ny > top) sky = 15;
+      else {
+        const n = i + FACE_OFF[f], nb = rBlocks[n];
+        if (B_OPAQUE[nb]) continue;
+        sky = Math.max(sky, rSky[n]); blk = Math.max(blk, rBlk[n]);
+      }
+    }
+    const t = tileUV(tiles[f]), du = t.u1 - t.u0, sh = FACE_DEF[f].shade;
+    for (let c = 0; c < 4; c++) {
+      const a = c === 1 || c === 2 ? 1 : 0, b = c >= 2 ? 1 : 0;
+      let px, py, pz, u, v;
+      switch (f) {
+        case 0: px = x1; py = y0 + b * (y1 - y0); pz = z1 - a * (z1 - z0); u = 1 - pz; v = py; break;
+        case 1: px = x0; py = y0 + b * (y1 - y0); pz = z0 + a * (z1 - z0); u = pz; v = py; break;
+        case 2: py = y1; px = x0 + a * (x1 - x0); pz = z1 - b * (z1 - z0); u = px; v = 1 - pz; break;
+        case 3: py = y0; px = x0 + a * (x1 - x0); pz = z0 + b * (z1 - z0); u = px; v = pz; break;
+        case 4: pz = z1; px = x0 + a * (x1 - x0); py = y0 + b * (y1 - y0); u = px; v = py; break;
+        default: pz = z0; px = x1 - a * (x1 - x0); py = y0 + b * (y1 - y0); u = 1 - px; v = py;
+      }
+      out.vert(lx + px, y + py, lz + pz, t.u0 + UV_EPS + u * (du - 2 * UV_EPS), t.v0 + UV_EPS + v * (du - 2 * UV_EPS), sky / 15, blk / 15, sh);
+    }
+    out.quadIdx(false);
+  }
 }
 
 // ----- voxel shader -----
