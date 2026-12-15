@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>큐브 프론티어 - Cube Frontier</title>
   <link rel="icon" href="data:,">
-  <meta name="claude:search" content="A browser 3D voxel sandbox game with block building, mining, crafting and survival. Players explore an endless procedurally generated world of plains, forests, mountains, oceans, rivers, beaches and caves, with villages of villagers and iron golems, in survival, creative or spectator mode. Pixel-style textures and UI with a hotbar, health, armor and hunger bars, armor, farming, spawn eggs, a day and night cycle, rain, snow and thunderstorms. Similar to block-building sandbox games.">
+  <meta name="claude:search" content="A browser 3D voxel sandbox game with block building, mining, crafting and survival. Players explore an endless procedurally generated world of plains, forests, mountains, oceans, rivers, beaches and caves, with villages of villagers and iron golems, in survival, creative or spectator mode. Pixel-style textures and UI with a hotbar, health, armor, hunger and experience bars, armor, farming, chests, beds, flowing water and lava with buckets, fishing, enchanting, villager trading, tameable wolves, chickens, creepers, animal breeding, dungeons, spawn eggs, a day and night cycle, rain, snow and thunderstorms, and a Nether dimension reached through obsidian portals, with lava seas, crimson and warped forests, soul sand valleys, ghasts, blazes, piglins, magma cubes and nether fortresses. Similar to block-building sandbox games.">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -14,7 +14,11 @@
   <!-- ===== HUD ===== -->
   <div id="hud" class="hidden">
     <div id="water-overlay"></div>
+    <div id="fire-overlay"></div>
     <div id="hurt-overlay"></div>
+    <div id="sleep-overlay"><div></div></div>
+    <div id="portal-overlay"></div>
+    <div id="travel-overlay" class="hidden"><div></div></div>
     <div id="crosshair"></div>
     <div id="attack-ind"><div></div></div>
     <div id="debug" class="hidden"></div>
@@ -33,6 +37,7 @@
           <div id="hunger" class="icon-row rtl"></div>
         </div>
       </div>
+      <div id="xp-row"><div id="xp-bar"><div id="xp-fill"></div></div><div id="xp-level"></div></div>
       <div id="hotbar"></div>
     </div>
   </div>
@@ -144,8 +149,8 @@
         <tr><td>W A S D</td><td>이동</td></tr>
         <tr><td>마우스</td><td>시점 회전</td></tr>
         <tr><td>Space</td><td>점프 / 수영 / (비행 중) 상승</td></tr>
-        <tr><td>Shift</td><td>달리기</td></tr>
-        <tr><td>C</td><td>(비행 중) 하강</td></tr>
+        <tr><td>W 두 번 / Shift</td><td>달리기 · 빠른 비행(W 떼면 해제)</td></tr>
+        <tr><td>Shift</td><td>(비행 중) 하강</td></tr>
         <tr><td>좌클릭 (누르고 있기)</td><td>블록 파괴</td></tr>
         <tr><td>우클릭</td><td>블록 설치 / 음식 먹기(누르고 있기) / 작업대·화로 사용</td></tr>
         <tr><td>휠 클릭</td><td>(크리에이티브) 바라보는 블록 선택</td></tr>
@@ -156,6 +161,9 @@
         <tr><td>G</td><td>게임 모드 바꾸기: 서바이벌 → 크리에이티브 → 관전</td></tr>
         <tr><td>우클릭 (갑옷 / 스폰 알)</td><td>갑옷 입기 / 블록 위에 몹 소환</td></tr>
         <tr><td>우클릭 (괭이 / 씨앗)</td><td>잔디·흙을 경작지로 / 경작지에 심기</td></tr>
+        <tr><td>우클릭 (상자 / 침대 / 마법 부여대)</td><td>열기 / 밤에 잠자기 / 마법 부여</td></tr>
+        <tr><td>우클릭 (주민 / 동물 / 늑대)</td><td>거래 / 먹이 주기(번식) / 뼈로 길들이기·앉히기</td></tr>
+        <tr><td>우클릭 (양동이 / 낚싯대 / 달걀)</td><td>물·용암 담기와 붓기 / 던지고 낚기 / 던지기</td></tr>
         <tr><td>T / Enter</td><td>채팅</td></tr>
         <tr><td>/</td><td>명령어 입력 (사용 가능한 명령어가 표시되고 Tab으로 자동완성)</td></tr>
         <tr><td>F3</td><td>디버그 정보</td></tr>
@@ -255,14 +263,20 @@
   <script src="js/noise.js"></script>
   <script src="js/blocks.js"></script>
   <script src="js/world.js"></script>
+  <script src="js/fluids.js"></script>
   <script src="js/village.js"></script>
+  <script src="js/nether.js"></script>
   <script src="js/mesher.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/sky.js"></script>
   <script src="js/entities.js"></script>
   <script src="js/inventory.js"></script>
+  <script src="js/enchant.js"></script>
   <script src="js/player.js"></script>
   <script src="js/mobs.js"></script>
+  <script src="js/trading.js"></script>
+  <script src="js/xp.js"></script>
+  <script src="js/fishing.js"></script>
   <script src="js/explosion.js"></script>
   <script src="vendor/peerjs.min.js"></script>
   <script src="js/net.js"></script>

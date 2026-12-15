@@ -14,7 +14,24 @@ const B = {
   OAK_STAIRS: 57, COBBLE_STAIRS: 61,   // + facing 0..3
   DOOR: 65,                            // + facing + open * 4 + top * 8 (16 ids)
   STONE_SLAB: 81, WALL_TORCH: 82,      // wall torch + facing 0..3
+  // flowing fluids: water levels 1..7 and lava levels 1..3 (distance from the source), plus a falling column of each
+  WATER_FLOW: 86, WATER_FALL: 93, LAVA_FLOW: 94, LAVA_FALL: 97,
+  CHEST: 98,                           // + facing (the side the front looks at)
+  BED: 102,                            // + facing + head * 4 (facing: from the foot towards the head)
+  MOSSY_COBBLE: 110, SPAWNER: 111,     // spawner + mob kind (0 zombie, 1 skeleton, 2 spider)
+  OBSIDIAN: 114, ENCHANT_TABLE: 115, SUGAR_CANE: 116, EMERALD_ORE: 117, LAPIS_ORE: 118,
+  EMERALD_BLOCK: 119, LAPIS_BLOCK: 120,
+  // the Nether
+  NETHERRACK: 121, NETHER_PORTAL: 122,  // portal + axis (0: the portal's plane runs along X, 1: along Z)
+  SOUL_SAND: 124, SOUL_SOIL: 125, GLOWSTONE: 126, QUARTZ_ORE: 127, NETHER_GOLD_ORE: 128, MAGMA: 129,
+  NETHER_BRICKS: 130, NETHER_FENCE: 131, NETHER_STAIRS: 132,   // stairs + facing 0..3
+  NETHER_WART0: 136,                                           // + growth stage 0..3
+  QUARTZ_BLOCK: 140, FIRE: 141, SOUL_FIRE: 142, CRIMSON_NYLIUM: 143, WARPED_NYLIUM: 144,
+  CRIMSON_STEM: 145, WARPED_STEM: 146, WART_BLOCK: 147, WARPED_WART: 148, SHROOMLIGHT: 149,
+  CRIMSON_ROOTS: 150, WARPED_ROOTS: 151, CRIMSON_FUNGUS: 152, WARPED_FUNGUS: 153,
+  CRIMSON_PLANKS: 154, WARPED_PLANKS: 155, BLAZE_SPAWNER: 156,
 };
+const SPAWNER_MOBS = ['zombie', 'skeleton', 'spider'];
 // facing: 0 = -Z (north), 1 = +X (east), 2 = +Z (south), 3 = -X (west)
 const FACE_DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
@@ -43,6 +60,13 @@ const I = {
   SEEDS: 309, WHEAT: 310, BREAD: 311, CARROT: 312, POTATO: 313, BAKED_POTATO: 314, OAK_DOOR: 315,
   ARMOR: 320,       // + material * 4 + piece (helmet, chestplate, leggings, boots)
   SPAWN_EGG: 340,   // + index in EGG_TYPES
+  EMERALD: 360, LAPIS: 361, PAPER: 362, BOOK: 363, ENCHANTED_BOOK: 364, EXP_BOTTLE: 365,
+  FEATHER: 366, RAW_CHICKEN: 367, COOKED_CHICKEN: 368, EGG: 369,
+  BUCKET: 370, WATER_BUCKET: 371, LAVA_BUCKET: 372, MILK_BUCKET: 373,
+  FISHING_ROD: 374, RAW_COD: 375, COOKED_COD: 376, RAW_SALMON: 377, COOKED_SALMON: 378, TROPICAL_FISH: 379, PUFFERFISH: 380,
+  BED: 381,
+  NETHER_BRICK: 382, QUARTZ: 383, GLOWSTONE_DUST: 384, GOLD_NUGGET: 385, BLAZE_ROD: 386, BLAZE_POWDER: 387,
+  GHAST_TEAR: 388, MAGMA_CREAM: 389, NETHER_WART: 390, FIRE_CHARGE: 391,
 };
 
 // armour: points per piece and durability multiplier follow the original game
@@ -65,10 +89,17 @@ const EGG_TYPES = [
   ['sheep', '양', [232, 232, 232], [255, 186, 186]], ['zombie', '좀비', [0, 160, 160], [112, 152, 96]],
   ['skeleton', '스켈레톤', [196, 196, 196], [84, 84, 84]], ['spider', '거미', [52, 44, 38], [176, 20, 20]],
   ['villager', '주민', [102, 72, 54], [190, 140, 112]], ['iron_golem', '철 골렘', [214, 206, 196], [110, 150, 80]],
+  ['creeper', 'X리퍼', [13, 165, 13], [20, 20, 20]], ['chicken', '닭', [161, 161, 161], [255, 0, 0]],
+  ['wolf', '늑대', [215, 211, 211], [206, 175, 136]],
+  ['ghast', 'X스트', [249, 249, 249], [188, 188, 188]], ['zombified_piglin', '좀비 X글린', [234, 147, 147], [76, 112, 48]],
+  ['piglin', 'X글린', [153, 93, 68], [249, 243, 164]], ['blaze', 'X레이즈', [246, 178, 6], [255, 252, 0]],
+  ['magma_cube', 'X그마 큐브', [52, 0, 0], [252, 252, 0]], ['wither_skeleton', 'X더 스켈레톤', [20, 20, 20], [71, 77, 77]],
 ];
 
 const R_NONE = 0, R_CUBE = 1, R_CROSS = 2, R_TORCH = 3, R_FLUID = 4;
 const R_CROP = 5, R_FENCE = 6, R_STAIRS = 7, R_DOOR = 8, R_SLAB = 9, R_WTORCH = 10;
+const R_BOX = 11, R_BED = 12;   // a box smaller than the cell (chest, enchanting table) / a bed half
+const R_PORTAL = 13, R_FIRE = 14; // a nether portal's glowing pane / flames
 
 const BLOCKS = [];
 const ITEMS = {};
@@ -82,7 +113,12 @@ const B_TRANS = new Uint8Array(256);    // goes to translucent mesh
 const B_TARGET = new Uint8Array(256);   // can be targeted by the crosshair
 const B_COLH = new Uint8Array(256);     // collision height in 1/16 block (slabs are 8)
 const B_DOOR = new Uint8Array(256);     // any door half
+const B_LIQ = new Uint8Array(256);      // 1 water, 2 lava (sources, flowing and falling)
+const B_FAMT = new Uint8Array(256);     // fluid amount: 8 for a source or falling column, less while it spreads
+const B_FLAM = new Uint8Array(256);     // fire spreads to it and burns it away
 const B_FACES = [];                     // id -> [6 tile indices] (+X,-X,+Y,-Y,+Z,-Z)
+const isWater = b => B_LIQ[b] === 1;
+const isLava = b => B_LIQ[b] === 2;
 const B_BOX = [];                       // id -> selection box [x0,y0,z0,x1,y1,z1] for shapes smaller than a cube
 
 // rotate a box defined for facing 0 (-Z) about the block's vertical axis to facing f
@@ -99,6 +135,8 @@ function shapeBoxes(id) {
     case R_SLAB: return [[0, 0, 0, 1, 0.5, 1]];
     case R_STAIRS: return [[0, 0, 0, 1, 0.5, 1], rotBox([0, 0.5, 0, 1, 1, 0.5], f)];
     case R_DOOR: return [rotBox([0, 0, 0, 1, 1, 3 / 16], d.door.open ? (f + 1) & 3 : f)];
+    case R_BOX: return [d.box];
+    case R_BED: return [[0, 0, 0, 1, 9 / 16, 1]];
   }
   return null;
 }
@@ -296,8 +334,8 @@ const PAINT = {
       }
     }
   },
-  ore(t, rng, color) {
-    PAINT.stone(t, rng);
+  ore(t, rng, color, bg) {
+    (bg || PAINT.stone)(t, rng);
     const n = 4 + (rng() * 3 | 0);
     for (let c = 0; c < n; c++) {
       let x = 1 + (rng() * 13 | 0), y = 1 + (rng() * 13 | 0);
@@ -563,6 +601,248 @@ PAINT.slabSide = (t, rng) => {
     t.set(x, y, vary([156, 156, 156], f));
   }
 };
+// chest: the box covers x 1..14 of a face and rows 2..15 of a side (1..14 on top), so the trim is drawn there
+const CHEST_WOOD = [168, 118, 54], CHEST_TRIM = [86, 56, 26];
+PAINT.chestTop = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x <= 1 || y <= 1 || x >= 14 || y >= 14;
+    const f = 0.93 + ((x * 7 + (y >> 2) * 3) % 5) / 40 + (rng() - 0.5) * 0.06;
+    t.set(x, y, edge ? vary(CHEST_TRIM, 0.9 + rng() * 0.15) : vary(CHEST_WOOD, f));
+  }
+};
+PAINT.chestSide = (t, rng, front) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let c;
+    if (x <= 1 || x >= 14 || y <= 2 || y >= 15) c = vary(CHEST_TRIM, 0.9 + rng() * 0.15);
+    else if (y === 7) c = vary(CHEST_TRIM, 0.8);
+    else c = vary(CHEST_WOOD, ((y + 1) % 4 === 0 ? 0.84 : 0.97) + (rng() - 0.5) * 0.07);
+    t.set(x, y, c);
+  }
+  if (front) for (let y = 5; y <= 9; y++) for (let x = 7; x <= 8; x++) t.set(x, y, y === 5 || y === 9 ? [64, 64, 70] : [196, 196, 204]);
+};
+// bed: red blanket, white pillow at the head end (row 0 is the far end of the head half), wooden frame
+PAINT.bedTop = (t, rng, head) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const pillow = head && y >= 1 && y <= 6 && x >= 2 && x <= 13;
+    let c = pillow ? vary([236, 236, 230], (y === 6 ? 0.82 : 0.97) + (rng() - 0.5) * 0.05) : vary([168, 28, 32], 0.95 + (rng() - 0.5) * 0.1);
+    if (!pillow && (x === 0 || x === 15)) c = vary([128, 18, 22], 1);
+    if (!head && y === 15) c = vary([128, 18, 22], 1);
+    if (!pillow && ((x + y * 3) % 9 === 0)) c = vary(c, 0.88);
+    t.set(x, y, c);
+  }
+};
+PAINT.bedSide = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let c;
+    if (y <= 9) c = vary([168, 28, 32], 0.95 + (rng() - 0.5) * 0.1);
+    else if (y <= 11) c = vary([232, 232, 226], 0.96 + (rng() - 0.5) * 0.05);
+    else c = vary([128, 88, 46], (x <= 2 || x >= 13 ? 0.8 : 1) + (rng() - 0.5) * 0.08);
+    t.set(x, y, c);
+  }
+};
+PAINT.mossyCobble = (t, rng) => {
+  PAINT.cobble(t, rng);
+  const n = smooth16(rng, 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (n[y * 16 + x] < 0.12 && rng() > 0.08) continue;
+    t.set(x, y, mix3(t.get(x, y), [72 + rng() * 30, 112 + rng() * 34, 48], 0.72));
+  }
+};
+// monster spawner: a dark iron cage you can see through
+PAINT.spawner = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const bar = x % 5 === 0 || y % 5 === 0 || x === 15 || y === 15;
+    if (bar) t.set(x, y, vary([44, 52, 66], 0.75 + rng() * 0.55)); else t.set(x, y, [0, 0, 0], 0);
+  }
+};
+PAINT.obsidian = (t, rng) => {
+  const n = smooth16(rng, 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, vary([22, 15, 34], 1 + n[y * 16 + x] * 0.35 + (rng() - 0.5) * 0.25));
+  for (let k = 0; k < 12; k++) { const x = rng() * 15 | 0, y = rng() * 15 | 0; t.set(x, y, [70, 46, 104]); t.set(x + 1, y, [52, 34, 80]); }
+};
+PAINT.enchTop = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x === 0 || y === 0 || x === 15 || y === 15;
+    t.set(x, y, edge ? [28, 18, 38] : vary([150, 26, 38], 0.92 + (rng() - 0.5) * 0.12));
+  }
+  for (const [cx, cy] of [[2, 2], [13, 2], [2, 13], [13, 13]]) {
+    t.set(cx, cy, [190, 255, 250]); t.set(cx - 1, cy, [80, 220, 210]); t.set(cx + 1, cy, [80, 220, 210]); t.set(cx, cy - 1, [80, 220, 210]); t.set(cx, cy + 1, [80, 220, 210]);
+  }
+  for (let i = 4; i < 12; i++) { t.set(i, 4, [110, 16, 26]); t.set(i, 11, [110, 16, 26]); t.set(4, i, [110, 16, 26]); t.set(11, i, [110, 16, 26]); }
+};
+PAINT.enchSide = (t, rng) => {
+  PAINT.obsidian(t, rng);
+  for (let y = 4; y <= 7; y++) for (let x = 0; x < 16; x++) t.set(x, y, vary([140, 22, 34], (y === 7 ? 0.7 : 1) + (rng() - 0.5) * 0.12));
+  for (const x of [3, 12]) { t.set(x, 5, [80, 220, 210]); t.set(x, 6, [190, 255, 250]); }
+};
+PAINT.sugarCane = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  for (const x0 of [2, 7, 12]) {
+    const off = rng() * 4 | 0;
+    for (let y = 0; y < 16; y++) {
+      const joint = (y + off) % 5 === 0;
+      t.set(x0, y, vary(joint ? [178, 214, 128] : [132, 188, 92], 0.92 + rng() * 0.14));
+      t.set(x0 + 1, y, vary(joint ? [150, 190, 104] : [104, 158, 70], 0.92 + rng() * 0.14));
+      if (joint && rng() < 0.6) t.set(x0 + (rng() < 0.5 ? -1 : 2), y + 1, [96, 150, 60]);
+    }
+  }
+};
+
+// ----- the Nether -----
+const NRACK = [111, 46, 46];
+PAINT.netherrack = (t, rng) => {
+  const a = smooth16(rng, 4), b = smooth16(rng, 8);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const i = y * 16 + x;
+    t.set(x, y, vary(NRACK, 1 + a[i] * 0.13 + b[i] * 0.1 + (rng() * 2 - 1) * 0.08));
+  }
+  for (let k = 0; k < 24; k++) t.set(rng() * 16 | 0, rng() * 16 | 0, [72, 24, 26]);
+  for (let k = 0; k < 12; k++) t.set(rng() * 16 | 0, rng() * 16 | 0, [150, 72, 68]);
+};
+// animated tiles get no rng (they are repainted every few frames): their noise comes from hashes
+PAINT.portal = (t, rng, phase) => {
+  const TAU = Math.PI * 2;
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const dx = x - 7.5, dy = y - 7.5, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+    const v = Math.sin(a * 2 + r * 0.8 - phase * TAU * 2) * 0.45 + Math.sin(x * 0.8 - y * 0.6 + phase * TAU * 3) * 0.25 +
+      ((hash3i(5, x, y, 0) % 100) / 100 - 0.5) * 0.45;
+    const k = clamp(0.5 + v * 0.6, 0, 1);
+    t.set(x, y, mix3([66, 8, 150], [196, 110, 255], k), 160 + k * 70);
+  }
+};
+// flames rising from the bottom edge (soul fire burns blue)
+PAINT.fire = (t, rng, phase, soul) => {
+  const TAU = Math.PI * 2;
+  const cols = soul ? [[220, 255, 255], [90, 220, 240], [30, 130, 200]] : [[255, 244, 150], [255, 160, 30], [214, 60, 12]];
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const h = 9 + 4 * Math.sin(x * 1.9 + phase * TAU * 2) + 2.5 * Math.sin(x * 0.7 - phase * TAU * 3 + 1) + (hash3i(3, x, 0, 0) % 3);
+    const up = 15 - y, k = up / Math.max(1, h);
+    const n = (hash3i(9, x, y, Math.floor(phase * 12)) % 100) / 100;
+    if (k + n * 0.35 > 1.05) { t.set(x, y, [0, 0, 0], 0); continue; }
+    t.set(x, y, k < 0.35 ? cols[0] : k < 0.72 ? cols[1] : cols[2]);
+  }
+};
+PAINT.soulSand = (t, rng) => {
+  const a = smooth16(rng, 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, vary([84, 64, 51], 1 + a[y * 16 + x] * 0.12 + (rng() * 2 - 1) * 0.1));
+  // faint faces in the sand
+  for (let k = 0; k < 3; k++) {
+    const x = 1 + (rng() * 11 | 0), y = 1 + (rng() * 11 | 0), c = [50, 36, 28];
+    t.set(x, y, c); t.set(x + 3, y, c); t.set(x + 1, y + 2, c); t.set(x + 2, y + 2, c); t.set(x + 1, y + 3, vary(c, 1.2)); t.set(x + 2, y + 3, vary(c, 1.2));
+  }
+};
+PAINT.soulSoil = (t, rng) => {
+  const a = smooth16(rng, 4), b = smooth16(rng, 8);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const i = y * 16 + x;
+    t.set(x, y, vary(b[i] > 0.35 ? [58, 44, 36] : [76, 58, 47], 1 + a[i] * 0.1 + (rng() * 2 - 1) * 0.07));
+  }
+};
+PAINT.glowstone = (t, rng) => {
+  const v = voronoi16(rng, 10);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const i = y * 16 + x;
+    const c = v.d2[i] - v.d1[i] < 0.9 ? [146, 98, 48] : mix3([222, 160, 82], [255, 238, 168], clamp(1 - v.d1[i] / 3.5, 0, 1));
+    t.set(x, y, vary(c, 0.92 + rng() * 0.16));
+  }
+};
+PAINT.magma = (t, rng) => {
+  const v = voronoi16(rng, 9);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const i = y * 16 + x, e = v.d2[i] - v.d1[i];
+    if (e < 1) t.set(x, y, mix3([255, 112, 20], [255, 206, 70], rng()));
+    else t.set(x, y, vary(e < 1.8 ? [150, 46, 14] : [74, 26, 16], 0.85 + rng() * 0.3));
+  }
+};
+PAINT.netherBricks = (t, rng) => {
+  for (let y = 0; y < 16; y++) {
+    const row = y >> 2, off = (row % 2) * 4;
+    for (let x = 0; x < 16; x++) {
+      if (y % 4 === 3 || (x + off) % 8 === 7) { t.set(x, y, vary([30, 14, 18], 0.9 + rng() * 0.2)); continue; }
+      const brick = row * 4 + (((x + off) >> 3) & 3);
+      let f = (0.85 + ((brick * 37) % 9) / 26) * (1 + (rng() * 2 - 1) * 0.07);
+      if (y % 4 === 0) f *= 1.15;
+      t.set(x, y, vary([66, 31, 37], f));
+    }
+  }
+};
+PAINT.netherWart = (t, rng, stage) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  const h = [3, 6, 8, 11][stage], blob = [1, 1, 2, 2][stage];
+  for (let k = 0; k < 5; k++) {
+    const x = 1 + k * 3 + (rng() < 0.5 ? 0 : 1), hh = h - (rng() * 2 | 0);
+    for (let j = 0; j < hh; j++) t.set(x, 15 - j, vary([122, 22, 24], 0.85 + rng() * 0.3));
+    for (let by = -blob; by <= blob; by++) for (let bx = -blob; bx <= blob; bx++) {
+      if (Math.abs(bx) + Math.abs(by) > blob + (stage === 3 ? 1 : 0)) continue;
+      t.set(x + bx, 15 - hh + by, vary(stage === 3 ? [196, 44, 40] : [160, 34, 34], 0.85 + rng() * 0.3));
+    }
+  }
+};
+PAINT.quartz = (t, rng, side) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let f = 1 + (rng() * 2 - 1) * 0.025;
+    if (!side && (x === 0 || y === 0 || x === 15 || y === 15)) f *= 0.93;
+    if (side && (y === 0 || y === 15)) f *= 0.92;
+    t.set(x, y, vary([236, 230, 222], f));
+  }
+};
+PAINT.nylium = (t, rng, c) => {
+  const a = smooth16(rng, 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, vary(c, 1 + a[y * 16 + x] * 0.14 + (rng() * 2 - 1) * 0.12));
+  for (let k = 0; k < 14; k++) t.set(rng() * 16 | 0, rng() * 16 | 0, vary(c, 1.3));
+};
+PAINT.nyliumSide = (t, rng, c) => {
+  PAINT.netherrack(t, rng);
+  for (let x = 0; x < 16; x++) {
+    const d = 3 + (rng() < 0.5 ? 1 : 0) + (rng() < 0.3 ? 2 : 0);
+    for (let y = 0; y < d; y++) t.set(x, y, vary(c, 0.9 + rng() * 0.25));
+  }
+};
+PAINT.stem = (t, rng, c, streak) => {
+  const colF = [];
+  for (let x = 0; x < 16; x++) colF.push(0.85 + rng() * 0.3);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let col = vary(c, colF[x] * (1 + (rng() * 2 - 1) * 0.06));
+    if ((x * 5 + (y >> 2) * 3) % 7 === 0 && rng() < 0.7) col = vary(streak, 0.85 + rng() * 0.3);
+    t.set(x, y, col);
+  }
+};
+PAINT.stemTop = (t, rng, c, inner) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x === 0 || y === 0 || x === 15 || y === 15;
+    const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+    t.set(x, y, edge ? vary(c, 0.9 + rng() * 0.2) : vary(inner, (Math.floor(d) % 2 ? 0.88 : 1) * (0.95 + rng() * 0.1)));
+  }
+};
+PAINT.wartBlock = (t, rng, c) => {
+  const a = smooth16(rng, 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, vary(c, 1 + a[y * 16 + x] * 0.16 + (rng() * 2 - 1) * 0.12));
+  for (let k = 0; k < 16; k++) t.set(rng() * 16 | 0, rng() * 16 | 0, vary(c, 0.7));
+};
+PAINT.shroomlight = (t, rng) => {
+  const v = voronoi16(rng, 8);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const i = y * 16 + x;
+    t.set(x, y, v.d2[i] - v.d1[i] < 0.8 ? vary([214, 112, 52], 0.95 + rng() * 0.1) : mix3([244, 152, 72], [255, 226, 150], clamp(1 - v.d1[i] / 4, 0, 1)));
+  }
+};
+PAINT.roots = (t, rng, c) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  for (let k = 0; k < 9; k++) {
+    let x = 2 + rng() * 12;
+    const h = 5 + (rng() * 9 | 0), lean = (rng() - 0.5) * 0.5;
+    for (let j = 0; j < h; j++) { t.set(x | 0, 15 - j, vary(c, 0.8 + rng() * 0.4 + j * 0.02)); x += lean; }
+  }
+};
+PAINT.fungus = (t, rng, cap, dot) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  for (let y = 9; y < 16; y++) { t.set(7, y, [206, 132, 70]); t.set(8, y, [170, 102, 52]); }
+  for (let y = 5; y < 9; y++) {
+    const w = y === 5 ? 2 : y === 6 ? 3 : 4;
+    for (let x = 8 - w; x < 8 + w; x++) t.set(x, y, vary(cap, 0.85 + rng() * 0.25 - (y === 8 ? 0.2 : 0)));
+  }
+  t.set(6, 6, dot); t.set(9, 7, dot); t.set(5, 8, dot);
+};
 
 function addTile(name, painter, animated) {
   const idx = Tex.count++;
@@ -632,6 +912,55 @@ function buildAtlas() {
   addTile('door_bottom', (t, r) => PAINT.door(t, r, false));
   addTile('slab_top', PAINT.slabTop);
   addTile('slab_side', PAINT.slabSide);
+  addTile('chest_top', PAINT.chestTop);
+  addTile('chest_side', (t, r) => PAINT.chestSide(t, r, false));
+  addTile('chest_front', (t, r) => PAINT.chestSide(t, r, true));
+  addTile('bed_head_top', (t, r) => PAINT.bedTop(t, r, true));
+  addTile('bed_foot_top', (t, r) => PAINT.bedTop(t, r, false));
+  addTile('bed_side', PAINT.bedSide);
+  addTile('mossy_cobble', PAINT.mossyCobble);
+  addTile('spawner', PAINT.spawner);
+  addTile('obsidian', PAINT.obsidian);
+  addTile('ench_top', PAINT.enchTop);
+  addTile('ench_side', PAINT.enchSide);
+  addTile('sugar_cane', PAINT.sugarCane);
+  addTile('emerald_ore', (t, r) => PAINT.ore(t, r, [64, 220, 116]));
+  addTile('lapis_ore', (t, r) => PAINT.ore(t, r, [36, 76, 196]));
+  addTile('emerald_block', (t, r) => PAINT.metal(t, r, [72, 206, 112]));
+  addTile('lapis_block', (t, r) => PAINT.metal(t, r, [38, 68, 172]));
+  // the Nether
+  addTile('netherrack', PAINT.netherrack);
+  addTile('portal', PAINT.portal, true);
+  addTile('fire', (t, r, ph) => PAINT.fire(t, r, ph, false), true);
+  addTile('soul_fire', (t, r, ph) => PAINT.fire(t, r, ph, true), true);
+  addTile('soul_sand', PAINT.soulSand);
+  addTile('soul_soil', PAINT.soulSoil);
+  addTile('glowstone', PAINT.glowstone);
+  addTile('quartz_ore', (t, r) => PAINT.ore(t, r, [236, 228, 218], PAINT.netherrack));
+  addTile('nether_gold_ore', (t, r) => PAINT.ore(t, r, [252, 210, 64], PAINT.netherrack));
+  addTile('magma', PAINT.magma);
+  addTile('nether_bricks', PAINT.netherBricks);
+  for (let s = 0; s < 4; s++) addTile('nether_wart' + s, (t, r) => PAINT.netherWart(t, r, s));
+  addTile('quartz_top', (t, r) => PAINT.quartz(t, r, false));
+  addTile('quartz_side', (t, r) => PAINT.quartz(t, r, true));
+  const CRIM = [148, 20, 22], WARP = [22, 122, 112];
+  addTile('crimson_nylium', (t, r) => PAINT.nylium(t, r, CRIM));
+  addTile('crimson_nylium_side', (t, r) => PAINT.nyliumSide(t, r, CRIM));
+  addTile('warped_nylium', (t, r) => PAINT.nylium(t, r, WARP));
+  addTile('warped_nylium_side', (t, r) => PAINT.nyliumSide(t, r, WARP));
+  addTile('crimson_stem', (t, r) => PAINT.stem(t, r, [98, 36, 52], [170, 40, 50]));
+  addTile('crimson_stem_top', (t, r) => PAINT.stemTop(t, r, [98, 36, 52], [134, 60, 84]));
+  addTile('warped_stem', (t, r) => PAINT.stem(t, r, [56, 52, 74], [40, 164, 150]));
+  addTile('warped_stem_top', (t, r) => PAINT.stemTop(t, r, [56, 52, 74], [58, 130, 122]));
+  addTile('wart_block', (t, r) => PAINT.wartBlock(t, r, [124, 14, 14]));
+  addTile('warped_wart', (t, r) => PAINT.wartBlock(t, r, [22, 120, 118]));
+  addTile('shroomlight', PAINT.shroomlight);
+  addTile('crimson_roots', (t, r) => PAINT.roots(t, r, [150, 22, 40]));
+  addTile('warped_roots', (t, r) => PAINT.roots(t, r, [24, 160, 140]));
+  addTile('crimson_fungus', (t, r) => PAINT.fungus(t, r, [170, 30, 30], [250, 200, 60]));
+  addTile('warped_fungus', (t, r) => PAINT.fungus(t, r, [24, 140, 122], [244, 124, 40]));
+  addTile('crimson_planks', (t, r) => PAINT.planks(t, r, [112, 52, 78]));
+  addTile('warped_planks', (t, r) => PAINT.planks(t, r, [44, 108, 100]));
 
   const c = document.createElement('canvas');
   c.width = c.height = ATLAS_PX;
@@ -723,19 +1052,26 @@ function initRegistry() {
   defBlock(B.IRON_ORE, '철 광석', { tiles: 'iron_ore', hardness: 3, tool: 'pickaxe', tier: 2, needsTool: true });
   defBlock(B.GOLD_ORE, '금 광석', { tiles: 'gold_ore', hardness: 3, tool: 'pickaxe', tier: 3, needsTool: true });
   defBlock(B.DIAMOND_ORE, '다이아몬드 광석', { tiles: 'diamond_ore', hardness: 3, tool: 'pickaxe', tier: 3, needsTool: true, drop: I.DIAMOND });
-  defBlock(B.WATER, '물', { tiles: 'water', render: R_FLUID, solid: false, opaque: false, hardness: -1, trans: true, cullSelf: true, fluid: true, atten: 2, mat: 'water', drop: null });
-  defBlock(B.LAVA, '용암', { tiles: 'lava', render: R_FLUID, solid: false, opaque: false, hardness: -1, cullSelf: true, fluid: true, light: 15, mat: 'lava', drop: null });
+  const waterProps = { tiles: 'water', render: R_FLUID, solid: false, opaque: false, hardness: -1, trans: true, cullSelf: true, fluid: true, atten: 2, mat: 'water', drop: null, blast: 100 };
+  const lavaProps = { tiles: 'lava', render: R_FLUID, solid: false, opaque: false, hardness: -1, cullSelf: true, fluid: true, light: 15, mat: 'lava', drop: null, blast: 100 };
+  defBlock(B.WATER, '물', Object.assign({ liq: { kind: 1, amount: 8, source: true } }, waterProps));
+  defBlock(B.LAVA, '용암', Object.assign({ liq: { kind: 2, amount: 8, source: true } }, lavaProps));
+  for (let l = 1; l <= 7; l++) defBlock(B.WATER_FLOW + l - 1, '흐르는 물', Object.assign({ liq: { kind: 1, amount: 8 - l, level: l }, hidden: true }, waterProps));
+  defBlock(B.WATER_FALL, '흐르는 물', Object.assign({ liq: { kind: 1, amount: 8, falling: true }, hidden: true }, waterProps));
+  for (let l = 1; l <= 3; l++) defBlock(B.LAVA_FLOW + l - 1, '흐르는 용암', Object.assign({ liq: { kind: 2, amount: 8 - 2 * l, level: l }, hidden: true }, lavaProps));
+  defBlock(B.LAVA_FALL, '흐르는 용암', Object.assign({ liq: { kind: 2, amount: 8, falling: true }, hidden: true }, lavaProps));
   defBlock(B.BEDROCK, '기반암', { tiles: 'bedrock', hardness: -1, drop: null });
   defBlock(B.SNOW, '눈 블록', { tiles: 'snow', hardness: 0.2, tool: 'shovel', mat: 'snow' });
   defBlock(B.CLAY, '점토', { tiles: 'clay', hardness: 0.6, tool: 'shovel', mat: 'dirt' });
   defBlock(B.CRAFTING_TABLE, '작업대', { tiles: { top: 'ct_top', bottom: 'planks', side: 'ct_side' }, hardness: 2.5, tool: 'axe', mat: 'wood' });
   defBlock(B.FURNACE, '화로', { tiles: { top: 'furnace_top', bottom: 'furnace_top', side: 'furnace_side', front: 'furnace_front' }, hardness: 3.5, tool: 'pickaxe', tier: 1, needsTool: true });
-  defBlock(B.TORCH, '횃불', { tiles: 'torch', render: R_TORCH, solid: false, opaque: false, hardness: 0, light: 14, mat: 'wood', needsSupport: true, cutout: true });
-  defBlock(B.TALL_GRASS, '풀', { tiles: 'tall_grass', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', replaceable: true, drop: null, needsSupport: true });
-  defBlock(B.FLOWER_RED, '빨간 꽃', { tiles: 'flower_red', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true });
-  defBlock(B.FLOWER_YELLOW, '노란 꽃', { tiles: 'flower_yellow', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true });
-  defBlock(B.MUSHROOM_RED, '빨간 버섯', { tiles: 'mushroom_red', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true });
-  defBlock(B.MUSHROOM_BROWN, '갈색 버섯', { tiles: 'mushroom_brown', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true });
+  // fluidBreaks: flowing water or lava washes it away (dropping it)
+  defBlock(B.TORCH, '횃불', { tiles: 'torch', render: R_TORCH, solid: false, opaque: false, hardness: 0, light: 14, mat: 'wood', needsSupport: true, cutout: true, fluidBreaks: true });
+  defBlock(B.TALL_GRASS, '풀', { tiles: 'tall_grass', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', replaceable: true, drop: null, needsSupport: true, fluidBreaks: true });
+  defBlock(B.FLOWER_RED, '빨간 꽃', { tiles: 'flower_red', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, fluidBreaks: true });
+  defBlock(B.FLOWER_YELLOW, '노란 꽃', { tiles: 'flower_yellow', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, fluidBreaks: true });
+  defBlock(B.MUSHROOM_RED, '빨간 버섯', { tiles: 'mushroom_red', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, fluidBreaks: true });
+  defBlock(B.MUSHROOM_BROWN, '갈색 버섯', { tiles: 'mushroom_brown', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, fluidBreaks: true });
   defBlock(B.SANDSTONE, '사암', { tiles: { top: 'sandstone_top', bottom: 'sandstone_top', side: 'sandstone_side' }, hardness: 0.8, tool: 'pickaxe', tier: 1, needsTool: true });
   defBlock(B.IRON_BLOCK, '철 블록', { tiles: 'iron_block', hardness: 5, tool: 'pickaxe', tier: 2, needsTool: true, mat: 'metal' });
   defBlock(B.GOLD_BLOCK, '금 블록', { tiles: 'gold_block', hardness: 3, tool: 'pickaxe', tier: 3, needsTool: true, mat: 'metal' });
@@ -747,20 +1083,103 @@ function initRegistry() {
   defBlock(B.FARMLAND, '경작지', { tiles: { top: 'farmland', bottom: 'dirt', side: 'dirt' }, hardness: 0.6, tool: 'shovel', mat: 'dirt', drop: B.DIRT, blast: 0.6 });
   const crops = [[B.WHEAT0, '밀', 'wheat', I.SEEDS], [B.CARROTS0, '당근', 'carrots', I.CARROT], [B.POTATOES0, '감자', 'potatoes', I.POTATO]];
   for (const [base, name, tile, seed] of crops) for (let s = 0; s < 4; s++) {
-    defBlock(base + s, name, { tiles: tile + s, render: R_CROP, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, drop: null, hidden: true, crop: { base, stage: s, seed }, pick: seed, cutout: true });
+    defBlock(base + s, name, { tiles: tile + s, render: R_CROP, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, drop: null, hidden: true, crop: { base, stage: s, seed }, pick: seed, cutout: true, tick: true, fluidBreaks: true });
   }
   defBlock(B.BOOKSHELF, '책장', { tiles: { top: 'planks', bottom: 'planks', side: 'bookshelf' }, hardness: 1.5, tool: 'axe', mat: 'wood', blast: 1.5 });
   defBlock(B.FENCE, '나무 울타리', { tiles: 'planks', render: R_FENCE, opaque: false, hardness: 2, tool: 'axe', mat: 'wood', blast: 3 });
   for (let f = 0; f < 4; f++) {
     defBlock(B.OAK_STAIRS + f, '나무 계단', { tiles: 'planks', render: R_STAIRS, opaque: false, hardness: 2, tool: 'axe', mat: 'wood', facing: f, drop: B.OAK_STAIRS, pick: B.OAK_STAIRS, hidden: f > 0, blast: 3 });
     defBlock(B.COBBLE_STAIRS + f, '조약돌 계단', { tiles: 'cobble', render: R_STAIRS, opaque: false, hardness: 2, tool: 'pickaxe', tier: 1, needsTool: true, facing: f, drop: B.COBBLE_STAIRS, pick: B.COBBLE_STAIRS, hidden: f > 0, blast: 6 });
-    defBlock(B.WALL_TORCH + f, '횃불', { tiles: 'torch', render: R_WTORCH, solid: false, opaque: false, hardness: 0, light: 14, mat: 'wood', cutout: true, facing: f, drop: B.TORCH, pick: B.TORCH, hidden: true });
+    defBlock(B.WALL_TORCH + f, '횃불', { tiles: 'torch', render: R_WTORCH, solid: false, opaque: false, hardness: 0, light: 14, mat: 'wood', cutout: true, facing: f, drop: B.TORCH, pick: B.TORCH, hidden: true, fluidBreaks: true });
+    defBlock(B.CHEST + f, '상자', {
+      tiles: { top: 'chest_top', bottom: 'chest_top', side: 'chest_side', front: 'chest_front' }, render: R_BOX, box: [1 / 16, 0, 1 / 16, 15 / 16, 14 / 16, 15 / 16],
+      opaque: false, hardness: 2.5, tool: 'axe', mat: 'wood', facing: f, drop: B.CHEST, pick: B.CHEST, hidden: f > 0, colH: 14, blast: 2.5, container: 'chest',
+    });
+    for (let h = 0; h < 2; h++) {
+      defBlock(B.BED + f + h * 4, '침대', {
+        tiles: { top: h ? 'bed_head_top' : 'bed_foot_top', bottom: 'planks', side: 'bed_side' }, render: R_BED, opaque: false, hardness: 0.2,
+        mat: 'cloth', facing: f, bed: { head: h }, drop: null, pick: I.BED, hidden: true, colH: 9, blast: 0.2,
+      });
+    }
   }
   for (let k = 0; k < 16; k++) {
     const open = (k >> 2) & 1, top = (k >> 3) & 1;
     defBlock(B.DOOR + k, '참나무 문', { tiles: top ? 'door_top' : 'door_bottom', render: R_DOOR, opaque: false, solid: !open, cutout: true, hardness: 3, tool: 'axe', mat: 'wood', facing: k & 3, door: { open, top }, needsSupport: true, drop: null, pick: I.OAK_DOOR, hidden: true, blast: 3 });
   }
   defBlock(B.STONE_SLAB, '돌 반 블록', { tiles: { top: 'slab_top', bottom: 'slab_top', side: 'slab_side' }, render: R_SLAB, opaque: false, hardness: 2, tool: 'pickaxe', tier: 1, needsTool: true, colH: 8, blast: 6 });
+  defBlock(B.MOSSY_COBBLE, '이끼 낀 조약돌', { tiles: 'mossy_cobble', hardness: 2, tool: 'pickaxe', tier: 1, needsTool: true, blast: 6 });
+  SPAWNER_MOBS.forEach((m, k) => defBlock(B.SPAWNER + k, `몬스터 스포너 (${['좀비', '스켈레톤', '거미'][k]})`, {
+    tiles: 'spawner', opaque: false, cutout: true, hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, mat: 'metal', drop: null, spawner: m, tick: true, blast: 5, xp: [15, 43],
+  }));
+  // tier: 4 = only a diamond pickaxe can mine it
+  defBlock(B.OBSIDIAN, '흑요석', { tiles: 'obsidian', hardness: 50, tool: 'pickaxe', tier: 4, needsTool: true, blast: 1200 });
+  defBlock(B.ENCHANT_TABLE, '마법 부여대', {
+    tiles: { top: 'ench_top', bottom: 'obsidian', side: 'ench_side' }, render: R_BOX, box: [0, 0, 0, 1, 0.75, 1], opaque: false,
+    hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, light: 7, colH: 12, blast: 1200, tick: true,
+  });
+  defBlock(B.SUGAR_CANE, '사탕수수', { tiles: 'sugar_cane', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, tick: true, cutout: true });
+  defBlock(B.EMERALD_ORE, '에메랄드 광석', { tiles: 'emerald_ore', hardness: 3, tool: 'pickaxe', tier: 3, needsTool: true, drop: I.EMERALD, xp: [3, 7], fortune: true, silk: true, blast: 3 });
+  defBlock(B.LAPIS_ORE, '청금석 광석', { tiles: 'lapis_ore', hardness: 3, tool: 'pickaxe', tier: 2, needsTool: true, drop: I.LAPIS, dropN: [4, 9], xp: [2, 5], fortune: true, silk: true, blast: 3 });
+  defBlock(B.EMERALD_BLOCK, '에메랄드 블록', { tiles: 'emerald_block', hardness: 5, tool: 'pickaxe', tier: 3, needsTool: true, mat: 'metal', blast: 6 });
+  defBlock(B.LAPIS_BLOCK, '청금석 블록', { tiles: 'lapis_block', hardness: 3, tool: 'pickaxe', tier: 2, needsTool: true, blast: 3 });
+  // ----- the Nether -----
+  const pick1 = { tool: 'pickaxe', tier: 1, needsTool: true };
+  defBlock(B.NETHERRACK, 'X더랙', Object.assign({ tiles: 'netherrack', hardness: 0.4, blast: 0.4 }, pick1));
+  for (let a = 0; a < 2; a++) {
+    // a glowing pane in an obsidian frame; you walk into it, and can't aim at it
+    defBlock(B.NETHER_PORTAL + a, 'X더 차원문', {
+      tiles: 'portal', render: R_PORTAL, solid: false, opaque: false, trans: true, hardness: -1, light: 11, mat: 'glass', drop: null,
+      hidden: true, axis: a, portal: true, blast: 0, tick: true,
+    });
+  }
+  defBlock(B.SOUL_SAND, 'X혼 모래', { tiles: 'soul_sand', hardness: 0.5, tool: 'shovel', mat: 'sand', colH: 14, blast: 0.5 });
+  defBlock(B.SOUL_SOIL, 'X혼 흙', { tiles: 'soul_soil', hardness: 0.5, tool: 'shovel', mat: 'sand', blast: 0.5 });
+  defBlock(B.GLOWSTONE, '발광석', { tiles: 'glowstone', hardness: 0.3, light: 15, mat: 'glass', drop: I.GLOWSTONE_DUST, dropN: [2, 4], fortune: true, silk: true, blast: 0.3 });
+  defBlock(B.QUARTZ_ORE, 'X더 석영 광석', Object.assign({ tiles: 'quartz_ore', hardness: 3, drop: I.QUARTZ, xp: [2, 5], fortune: true, silk: true, blast: 3 }, pick1));
+  defBlock(B.NETHER_GOLD_ORE, 'X더 금 광석', Object.assign({ tiles: 'nether_gold_ore', hardness: 3, drop: I.GOLD_NUGGET, dropN: [2, 6], xp: [0, 1], fortune: true, silk: true, blast: 3 }, pick1));
+  defBlock(B.MAGMA, 'X그마 블록', Object.assign({ tiles: 'magma', hardness: 0.5, light: 3, blast: 0.5, hot: true }, pick1));
+  defBlock(B.NETHER_BRICKS, 'X더 벽돌', Object.assign({ tiles: 'nether_bricks', hardness: 2, blast: 6 }, pick1));
+  defBlock(B.NETHER_FENCE, 'X더 벽돌 울타리', Object.assign({ tiles: 'nether_bricks', render: R_FENCE, opaque: false, hardness: 2, blast: 6 }, pick1));
+  for (let f = 0; f < 4; f++) {
+    defBlock(B.NETHER_STAIRS + f, 'X더 벽돌 계단', Object.assign({ tiles: 'nether_bricks', render: R_STAIRS, opaque: false, hardness: 2, facing: f, drop: B.NETHER_STAIRS, pick: B.NETHER_STAIRS, hidden: f > 0, blast: 6 }, pick1));
+  }
+  for (let s = 0; s < 4; s++) {
+    // nether wart grows on soul sand, in the dark too
+    defBlock(B.NETHER_WART0 + s, 'X더 사마귀', {
+      tiles: 'nether_wart' + s, render: R_CROP, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, drop: null, hidden: true,
+      crop: { base: B.NETHER_WART0, stage: s, seed: I.NETHER_WART, nether: true }, pick: I.NETHER_WART, cutout: true, tick: true, fluidBreaks: true,
+    });
+  }
+  defBlock(B.QUARTZ_BLOCK, '석영 블록', Object.assign({ tiles: { top: 'quartz_top', bottom: 'quartz_top', side: 'quartz_side' }, hardness: 0.8, blast: 0.8 }, pick1));
+  // fire: burns on top of a block; on netherrack (soul fire: on soul sand or soil) it never goes out
+  const fireProps = { render: R_FIRE, solid: false, opaque: false, hardness: 0, mat: 'cloth', drop: null, hidden: true, replaceable: true, needsSupport: true, fluidBreaks: true, cutout: true, tick: true, blast: 0 };
+  defBlock(B.FIRE, '불', Object.assign({ tiles: 'fire', light: 15, fire: 1 }, fireProps));
+  defBlock(B.SOUL_FIRE, 'X혼 불', Object.assign({ tiles: 'soul_fire', light: 10, fire: 2 }, fireProps));
+  defBlock(B.CRIMSON_NYLIUM, '진홍빛 나일리움', Object.assign({ tiles: { top: 'crimson_nylium', bottom: 'netherrack', side: 'crimson_nylium_side' }, hardness: 0.4, drop: B.NETHERRACK, silk: true, blast: 0.4, nylium: 'crimson' }, pick1));
+  defBlock(B.WARPED_NYLIUM, '뒤틀린 나일리움', Object.assign({ tiles: { top: 'warped_nylium', bottom: 'netherrack', side: 'warped_nylium_side' }, hardness: 0.4, drop: B.NETHERRACK, silk: true, blast: 0.4, nylium: 'warped' }, pick1));
+  defBlock(B.CRIMSON_STEM, '진홍빛 자루', { tiles: { top: 'crimson_stem_top', bottom: 'crimson_stem_top', side: 'crimson_stem' }, hardness: 2, tool: 'axe', mat: 'wood', blast: 2 });
+  defBlock(B.WARPED_STEM, '뒤틀린 자루', { tiles: { top: 'warped_stem_top', bottom: 'warped_stem_top', side: 'warped_stem' }, hardness: 2, tool: 'axe', mat: 'wood', blast: 2 });
+  defBlock(B.WART_BLOCK, 'X더 사마귀 블록', { tiles: 'wart_block', hardness: 1, mat: 'grass', blast: 1 });
+  defBlock(B.WARPED_WART, '뒤틀린 사마귀 블록', { tiles: 'warped_wart', hardness: 1, mat: 'grass', blast: 1 });
+  defBlock(B.SHROOMLIGHT, '버섯불', { tiles: 'shroomlight', hardness: 1, light: 15, mat: 'grass', blast: 1 });
+  const netherPlant = { render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', needsSupport: true, fluidBreaks: true, netherPlant: true };
+  defBlock(B.CRIMSON_ROOTS, '진홍빛 뿌리', Object.assign({ tiles: 'crimson_roots', replaceable: true }, netherPlant));
+  defBlock(B.WARPED_ROOTS, '뒤틀린 뿌리', Object.assign({ tiles: 'warped_roots', replaceable: true }, netherPlant));
+  defBlock(B.CRIMSON_FUNGUS, '진홍빛 균', Object.assign({ tiles: 'crimson_fungus', fungus: 'crimson' }, netherPlant));
+  defBlock(B.WARPED_FUNGUS, '뒤틀린 균', Object.assign({ tiles: 'warped_fungus', fungus: 'warped' }, netherPlant));
+  defBlock(B.CRIMSON_PLANKS, '진홍빛 판자', { tiles: 'crimson_planks', hardness: 2, tool: 'axe', mat: 'wood', blast: 3 });
+  defBlock(B.WARPED_PLANKS, '뒤틀린 판자', { tiles: 'warped_planks', hardness: 2, tool: 'axe', mat: 'wood', blast: 3 });
+  defBlock(B.BLAZE_SPAWNER, '몬스터 스포너 (X레이즈)', {
+    tiles: 'spawner', opaque: false, cutout: true, hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, mat: 'metal', drop: null, spawner: 'blaze', tick: true, blast: 5, xp: [15, 43],
+  });
+  // what fire burns (TNT it lights instead)
+  for (const id of [B.PLANKS, B.LOG, B.LEAVES, B.BOOKSHELF, B.FENCE, B.CRAFTING_TABLE, B.TALL_GRASS, B.FLOWER_RED, B.FLOWER_YELLOW, B.TNT, ...WOOL_COLORS.map(w => w.id)]) B_FLAM[id] = 1;
+  for (let f = 0; f < 4; f++) B_FLAM[B.OAK_STAIRS + f] = 1;
+  for (let k = 0; k < 8; k++) B_FLAM[B.BED + k] = 1;
+  // silk touch keeps these as they are; fortune multiplies ore drops; xp: experience for mining them
+  for (const id of [B.GRASS, B.STONE, B.GLASS, B.LEAVES, B.BOOKSHELF, B.COAL_ORE, B.IRON_ORE, B.GOLD_ORE, B.DIAMOND_ORE, B.CLAY, B.SNOW]) BLOCKS[id].silk = true;
+  for (const id of [B.COAL_ORE, B.DIAMOND_ORE]) BLOCKS[id].fortune = true;
+  BLOCKS[B.COAL_ORE].xp = [0, 2]; BLOCKS[B.DIAMOND_ORE].xp = [3, 7];
   // blast resistance (explosions), values from the original game
   const BLAST = {
     [B.GRASS]: 0.6, [B.DIRT]: 0.5, [B.STONE]: 6, [B.COBBLE]: 6, [B.SAND]: 0.5, [B.GRAVEL]: 0.6, [B.LOG]: 2, [B.PLANKS]: 3,
@@ -780,12 +1199,15 @@ function initRegistry() {
     B_EMIT[id] = d.light;
     B_CULLSELF[id] = d.cullSelf ? 1 : 0;
     B_TRANS[id] = d.trans ? 1 : 0;
-    B_TARGET[id] = d.fluid ? 0 : 1;
+    B_TARGET[id] = d.fluid || d.portal ? 0 : 1;
     B_COLH[id] = d.colH || 16;
     B_DOOR[id] = d.door ? 1 : 0;
+    if (d.liq) { B_LIQ[id] = d.liq.kind; B_FAMT[id] = d.liq.amount; }
     const tl = typeof d.tiles === 'string' ? { top: d.tiles, bottom: d.tiles, side: d.tiles } : d.tiles;
     const side = T(tl.side), front = tl.front ? T(tl.front) : side;
     B_FACES[id] = [side, side, T(tl.top), T(tl.bottom), front, side];
+    // a block with a facing shows its front on that side (+X, -X, +Z, -Z are face slots 0, 1, 4, 5)
+    if (tl.front && d.facing !== undefined) { B_FACES[id][4] = side; B_FACES[id][[5, 0, 4, 1][d.facing]] = front; }
     ITEMS[id] = { id, name: d.name, stack: 64, isBlock: true, hidden: !!d.hidden };
     const f = d.facing || 0;
     B_BOX[id] = d.render === R_CROSS ? [0.15, 0, 0.15, 0.85, 0.8, 0.85]
@@ -794,7 +1216,9 @@ function initRegistry() {
           : d.render === R_CROP ? [0, 0, 0, 1, [0.25, 0.45, 0.7, 0.95][d.crop.stage], 1]
             : d.render === R_FENCE ? [0.375, 0, 0.375, 0.625, 1, 0.625]
               : d.render === R_SLAB ? [0, 0, 0, 1, 0.5, 1]
-                : d.render === R_DOOR ? shapeBoxes(id)[0] : null;
+                // fire is aimed at by its bottom edge (punching it there puts it out, like the original)
+                : d.render === R_FIRE ? [0, 0, 0, 1, 1 / 16, 1]
+                  : (d.render === R_DOOR || d.render === R_BOX || d.render === R_BED) ? shapeBoxes(id)[0] : null;
   }
   B_RENDER[0] = R_NONE;
 
@@ -855,6 +1279,40 @@ function initRegistry() {
     });
   }));
   EGG_TYPES.forEach(([type, name, shell, spot], k) => defItem(I.SPAWN_EGG + k, `${name} 스폰 알`, { icon: 'egg', egg: type, shell, spot }));
+  defItem(I.EMERALD, '에메랄드', { icon: 'emerald' });
+  defItem(I.LAPIS, '청금석', { icon: 'lapis' });
+  defItem(I.PAPER, '종이', { icon: 'paper' });
+  defItem(I.BOOK, '책', { icon: 'book' });
+  defItem(I.ENCHANTED_BOOK, '마법이 부여된 책', { icon: 'book', ebook: true, stack: 1, hidden: true });
+  defItem(I.EXP_BOTTLE, '경험치 병', { icon: 'xpbottle', throwable: true });
+  defItem(I.FEATHER, '깃털', { icon: 'feather' });
+  defItem(I.RAW_CHICKEN, '익히지 않은 닭고기', { icon: 'meat', pal: 'chicken', cookable: true, food: { hunger: 2, sat: 1.2, effect: 'hunger', chance: 0.3, time: 30 } });
+  meat(I.COOKED_CHICKEN, '익힌 닭고기', 'chickenCooked', 6, 7.2);
+  defItem(I.EGG, '달걀', { icon: 'egg', shell: [238, 226, 196], spot: [218, 200, 164], stack: 16, throwable: true });
+  defItem(I.BUCKET, '양동이', { icon: 'bucket', fill: [46, 46, 50], stack: 16 });
+  defItem(I.WATER_BUCKET, '물 양동이', { icon: 'bucket', fill: [52, 92, 214], stack: 1, places: B.WATER });
+  defItem(I.LAVA_BUCKET, '용암 양동이', { icon: 'bucket', fill: [244, 116, 22], stack: 1, places: B.LAVA });
+  defItem(I.MILK_BUCKET, '우유 양동이', { icon: 'bucket', fill: [246, 246, 240], stack: 1, food: { hunger: 0, sat: 0, milk: true, always: true, returns: I.BUCKET } });
+  defItem(I.FISHING_ROD, '낚싯대', { icon: 'rod', stack: 1, tool: { type: 'rod', tier: 0, speed: 1, dur: 64, attack: 1, atkSpeed: 4 } });
+  const fish = (id, name, pal, hunger, sat, extra) => defItem(id, name, Object.assign({ icon: 'fish', pal, food: Object.assign({ hunger, sat }, extra && extra.food) }, extra && extra.def));
+  fish(I.RAW_COD, '익히지 않은 대구', 'cod', 2, 0.4, { def: { cookable: true } });
+  fish(I.COOKED_COD, '익힌 대구', 'codCooked', 5, 6);
+  fish(I.RAW_SALMON, '익히지 않은 연어', 'salmon', 2, 0.4, { def: { cookable: true } });
+  fish(I.COOKED_SALMON, '익힌 연어', 'salmonCooked', 6, 9.6);
+  fish(I.TROPICAL_FISH, '열대어', 'tropical', 1, 0.2);
+  fish(I.PUFFERFISH, '복어', 'puffer', 1, 0.2, { food: { effects: [['poison', 20], ['hunger', 15]] } });
+  defItem(I.BED, '침대', { icon: 'bed', stack: 1 });
+  // the Nether
+  defItem(I.NETHER_BRICK, 'X더 벽돌', { icon: 'ingot', color: [92, 42, 48] });
+  defItem(I.QUARTZ, 'X더 석영', { icon: 'quartz' });
+  defItem(I.GLOWSTONE_DUST, '발광석 가루', { icon: 'dust', pal: { a: [150, 104, 24], b: [244, 200, 70], c: [255, 246, 176] } });
+  defItem(I.GOLD_NUGGET, '금 조각', { icon: 'nugget' });
+  defItem(I.BLAZE_ROD, 'X레이즈 막대기', { icon: 'stick', pal: { h: [255, 216, 64], H: [214, 128, 18] } });
+  defItem(I.BLAZE_POWDER, 'X레이즈 가루', { icon: 'dust', pal: { a: [168, 74, 0], b: [252, 160, 20], c: [255, 232, 120] } });
+  defItem(I.GHAST_TEAR, 'X스트 눈물', { icon: 'tear' });
+  defItem(I.MAGMA_CREAM, 'X그마 크림', { icon: 'ball', pal: { a: [46, 12, 8], b: [120, 40, 12], c: [238, 138, 30], d: [255, 222, 84] } });
+  defItem(I.NETHER_WART, 'X더 사마귀', { icon: 'wart', plant: B.NETHER_WART0 });
+  defItem(I.FIRE_CHARGE, '화염구', { icon: 'ball', pal: { a: [22, 14, 10], b: [62, 40, 28], c: [196, 82, 18], d: [255, 196, 64] } });
   buildIcons();
   initRecipes();
   initSmelting();
@@ -906,6 +1364,30 @@ const ICON_TEMPLATES = {
   leggings: ['................', '................', '...aaaaaaaaaa...', '...aLLLLLLLLa...', '...aMMMMMMMMa...', '...aMMMaaMMMa...', '...aMMa..aMMa...', '...aMMa..aMMa...', '...aMMa..aMMa...', '...aMMa..aMMa...', '...aMMa..aMMa...', '...aLMa..aMLa...', '...aaaa..aaaa...', '................', '................', '................'],
   boots: ['................', '................', '................', '................', '................', '................', '...aaa....aaa...', '...aMa....aMa...', '...aMa....aMa...', '..aaMa....aMaa..', '.aLMMa....aMMLa.', '.aaaaa....aaaaa.', '................', '................', '................', '................'],
   egg: ['................', '................', '......aaaa......', '.....abbbba.....', '....abbsbbba....', '....abbbbbba....', '...abbbbbsbba...', '...absbbbbbba...', '...abbbbbbbba...', '...abbbsbbbba...', '...abbbbbbsba...', '....absbbbba....', '.....abbbba.....', '......aaaa......', '................', '................'],
+  emerald: ['................', '................', '......aaaa......', '.....abccba.....', '....abccbbba....', '...abccbbbbba...', '...abcbbbbbba...', '...abbbbbbbda...', '...abbbbbbbda...', '...abbbbbbdda...', '....abbbbdda....', '.....abbdda.....', '......aaaa......', '................', '................', '................'],
+  lapis: ['................', '................', '.....aaaa.......', '....abbbba......', '...abccbbbaa....', '...abcbbbbbba...', '..abbbbdbbbba...', '..abbbbbbbdba...', '..abbdbbbbbba...', '...abbbbbdba....', '...abbcbbba.....', '....abbbba......', '.....aaaa.......', '................', '................', '................'],
+  paper: ['................', '................', '...aaaaaaaaaa...', '...awwwwwwwwa...', '...awllllwwwa...', '...awwwwwwwwa...', '...awlllllwwa...', '...awwwwwwwwa...', '...awllllwwwa...', '...awwwwwwwwa...', '...awlllllwwa...', '...awwwwwwwwa...', '...aaaaaaaaaa...', '................', '................', '................'],
+  book: ['................', '................', '...aaaaaaaaaa...', '...abbbbbbbbwa..', '...abbbbbbbbwa..', '...abccccbbbwa..', '...abbbbbbbbwa..', '...abbbbbbbbwa..', '...abbbbbbbbwa..', '...abbbbbbbbwa..', '...abbbbbbbbwa..', '...abbbbbbbbwa..', '...aaaaaaaaaaa..', '................', '................', '................'],
+  xpbottle: ['................', '......aaaa......', '......acca......', '.......aa.......', '......abba......', '.....abbbba.....', '....abbhbbba....', '....abhbbbba....', '....abbbbbba....', '....abbbbbba....', '....abbbbbba....', '.....abbbba.....', '......aaaa......', '................', '................', '................'],
+  feather: ['................', '............ww..', '...........wwwl.', '..........wwwl..', '.........wwwl...', '........wwwwl...', '.......wwwwl....', '......wwwwl.....', '.....wwwwl......', '....wwwwl.......', '....wwwl........', '...wwl..........', '..qq............', '.q..............', '................', '................'],
+  bucket: ['................', '................', '................', '...aaaaaaaaaa...', '..aMffffffffMa..', '..aMffffffffMa..', '...aMLLLLLLMa...', '...aMLLLLLLMa...', '...aMLLLLLLMa...', '....aMLLLLMa....', '....aMLLLLMa....', '....aMMMMMMa....', '.....aaaaaa.....', '................', '................', '................'],
+  rod: ['................', '.............hh.', '............hhs.', '...........hh.s.', '..........hh..s.', '.........hh...s.', '........hh....s.', '.......hh.....s.', '......hh......s.', '.....hh.......s.', '....hh.......sk.', '...hh........kk.', '..hh............', '.hh.............', 'hh..............', '................'],
+  fish: ['................', '................', '................', '................', '......aaaa......', '...aaabbbbaa..aa', '..abbbbbbbbbaaba', '.abebbbbbbbbbbba', '.abbbbbbbbbbbbba', '..accccccccaaaba', '...aaacccaa..aa.', '......aaa.......', '................', '................', '................', '................'],
+  bed: ['................', '................', '................', '................', '................', '.wwwwrrrrrrrrrr.', '.wwwwrrrrrrrrrr.', '.wwwwrrrrrrrrrr.', '.pppppppppppppp.', '.pppppppppppppp.', '.p............p.', '.p............p.', '................', '................', '................', '................'],
+  quartz: ['................', '................', '.......a........', '......aba.......', '.....abcba......', '....abccbba.....', '...abbccbbba....', '...abbbcbbbba...', '..abbbbbbbbba...', '..abbbbbbbbba...', '...abbbbbbba....', '....abbbbba.....', '.....aaaaa......', '................', '................', '................'],
+  dust: ['................', '................', '................', '................', '.......a........', '.....a.bb..a....', '....abbcbba.....', '...abbbbbcba....', '..abcbbbbbbba...', '..abbbbcbbbcba..', '.abbcbbbbbbbbba.', '.aaaaaaaaaaaaaa.', '................', '................', '................', '................'],
+  nugget: ['................', '................', '................', '................', '................', '......aaa.......', '.....abbca......', '....abbbcca.....', '....abbbbba.....', '.....abbba......', '......aaa.......', '................', '................', '................', '................', '................'],
+  tear: ['................', '.......a........', '.......a........', '......aba.......', '......aba.......', '.....abbba......', '.....abcba......', '....abbcbba.....', '....abbbbba.....', '....abbbbba.....', '.....abbba......', '......aaa.......', '................', '................', '................', '................'],
+  ball: ['................', '................', '................', '.....aaaaa......', '....abbbbba.....', '...abccccdba....', '...abcddcdba....', '...abcdddcba....', '...abccdccba....', '...abbcccbba....', '....abbbbba.....', '.....aaaaa......', '................', '................', '................', '................'],
+  wart: ['................', '................', '.........aa.....', '....aa..abba....', '...abba.abbba...', '...abcba.abba...', '....abbaabcba...', '.....aabbbba....', '....abbbcbba....', '...abbcbbbba....', '...abbbbbba.....', '....abbbba......', '.....aaaa.......', '................', '................', '................'],
+};
+const FISH_PAL = {
+  cod: { a: [86, 66, 46], b: [176, 146, 106], c: [222, 204, 172], e: [20, 20, 20] },
+  codCooked: { a: [96, 64, 36], b: [204, 160, 108], c: [232, 204, 160], e: [40, 30, 20] },
+  salmon: { a: [104, 36, 36], b: [190, 72, 60], c: [232, 154, 132], e: [20, 20, 20] },
+  salmonCooked: { a: [116, 58, 38], b: [214, 112, 78], c: [240, 172, 130], e: [40, 30, 20] },
+  tropical: { a: [140, 70, 20], b: [244, 142, 40], c: [250, 250, 250], e: [20, 20, 20] },
+  puffer: { a: [148, 128, 30], b: [232, 202, 64], c: [250, 240, 164], e: [20, 20, 20] },
 };
 const ARMOR_ICON_KEYS = ['helmet', 'chestplate', 'leggings', 'boots'];
 
@@ -942,7 +1424,7 @@ function blockIconCanvas(id) {
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   const r = B_RENDER[id], f = B_FACES[id];
-  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL) {
     ctx.drawImage(tileCanvas(f[0], 1), 0, 0, 16, 16, 4, 4, 40, 40);
     return c;
   }
@@ -953,10 +1435,12 @@ function blockIconCanvas(id) {
     return c;
   }
   const s = 1 / 16, half = r === R_SLAB, dy = half ? 11 : 0;
+  // a chest shows its front on the left face of the icon
+  const d = BLOCKS[id], left = r === R_BOX && d.facing !== undefined ? f[[5, 0, 4, 1][d.facing]] : f[4];
   ctx.setTransform(18 * s, -9 * s, 18 * s, 9 * s, 6, 13 + dy);
   ctx.drawImage(tileCanvas(f[2], 1), 0, 0);
   ctx.setTransform(18 * s, 9 * s, 0, 22 * s, 6, 13 + dy);
-  ctx.drawImage(tileCanvas(f[4], 0.78), 0, half ? 8 : 0, 16, half ? 8 : 16, 0, 0, 16, half ? 8 : 16);
+  ctx.drawImage(tileCanvas(left, 0.78), 0, half ? 8 : 0, 16, half ? 8 : 16, 0, 0, 16, half ? 8 : 16);
   ctx.setTransform(18 * s, -9 * s, 0, 22 * s, 24, 22 + dy);
   ctx.drawImage(tileCanvas(f[0], 0.6), 0, half ? 8 : 0, 16, half ? 8 : 16, 0, 0, 16, half ? 8 : 16);
   if (r === R_STAIRS) {
@@ -973,7 +1457,12 @@ function itemIconCanvas(def) {
   const handle = (x, y) => ((x + y) % 2 ? [104, 74, 40] : [140, 104, 58]);
   const col = def.color || [200, 200, 200];
   switch (def.icon) {
-    case 'stick': return drawTemplate(ICON_TEMPLATES.stick, { h: [140, 104, 58], H: [96, 68, 36] });
+    case 'stick': return drawTemplate(ICON_TEMPLATES.stick, def.pal || { h: [140, 104, 58], H: [96, 68, 36] });
+    case 'quartz': return drawTemplate(ICON_TEMPLATES.quartz, { a: [150, 140, 130], b: [230, 224, 214], c: [255, 255, 255] });
+    case 'dust': case 'ball': return drawTemplate(ICON_TEMPLATES[def.icon], def.pal);
+    case 'nugget': return drawTemplate(ICON_TEMPLATES.nugget, { a: [150, 104, 20], b: [250, 212, 64], c: [255, 250, 190] });
+    case 'tear': return drawTemplate(ICON_TEMPLATES.tear, { a: [120, 150, 160], b: [214, 240, 246], c: [255, 255, 255] });
+    case 'wart': return drawTemplate(ICON_TEMPLATES.wart, { a: [70, 10, 14], b: [168, 34, 36], c: [224, 90, 80] });
     case 'pickaxe': case 'axe': case 'shovel':
       return drawTemplate(ICON_TEMPLATES[def.icon], { h: handle, M: vary(col, 0.62), L: vary(col, 1.08), m: col });
     case 'coal': return drawTemplate(ICON_TEMPLATES.coal, { a: [26, 26, 28], b: [52, 52, 56], c: [92, 92, 98] });
@@ -1012,6 +1501,18 @@ function itemIconCanvas(def) {
         : { a: vary(col, 0.45), L, M });
     }
     case 'egg': return drawTemplate(ICON_TEMPLATES.egg, { a: vary(def.shell, 0.6), b: def.shell, s: def.spot });
+    case 'emerald': return drawTemplate(ICON_TEMPLATES.emerald, { a: [12, 90, 40], b: [52, 200, 100], c: [190, 255, 210], d: [30, 140, 70] });
+    case 'lapis': return drawTemplate(ICON_TEMPLATES.lapis, { a: [14, 30, 90], b: [40, 78, 196], c: [130, 170, 255], d: [24, 48, 140] });
+    case 'paper': return drawTemplate(ICON_TEMPLATES.paper, { a: [160, 160, 150], w: [246, 246, 238], l: [200, 200, 190] });
+    case 'book': return drawTemplate(ICON_TEMPLATES.book, def.ebook
+      ? { a: [60, 20, 80], b: [130, 60, 170], c: [230, 190, 255], w: [236, 232, 210] }
+      : { a: [70, 40, 20], b: [140, 82, 40], c: [190, 140, 80], w: [236, 232, 210] });
+    case 'xpbottle': return drawTemplate(ICON_TEMPLATES.xpbottle, { a: [40, 80, 40], b: [140, 230, 90], h: [230, 255, 200], c: [140, 104, 58] });
+    case 'feather': return drawTemplate(ICON_TEMPLATES.feather, { w: [246, 246, 246], l: [190, 190, 196], q: [120, 120, 124] });
+    case 'bucket': return drawTemplate(ICON_TEMPLATES.bucket, { a: [56, 56, 60], M: [146, 146, 152], L: [206, 206, 212], f: def.fill });
+    case 'rod': return drawTemplate(ICON_TEMPLATES.rod, { h: handle, s: [220, 220, 220], k: [110, 110, 116] });
+    case 'fish': return drawTemplate(ICON_TEMPLATES.fish, FISH_PAL[def.pal]);
+    case 'bed': return drawTemplate(ICON_TEMPLATES.bed, { w: [240, 240, 236], r: [176, 30, 34], p: [140, 100, 56] });
   }
   return drawTemplate(ICON_TEMPLATES.stick, { h: [255, 0, 255] });
 }
@@ -1024,6 +1525,8 @@ const MEAT_PAL = {
   mutton: { o: [236, 210, 200], m: [212, 74, 70], h: [240, 130, 124], d: [164, 46, 44], b: [240, 236, 222] },
   muttonCooked: { o: [210, 170, 120], m: [150, 88, 50], h: [186, 124, 80], d: [104, 56, 28], b: [240, 236, 222] },
   rotten: { o: [96, 110, 50], m: [150, 96, 60], h: [120, 150, 70], d: [80, 110, 40], b: [190, 180, 150] },
+  chicken: { o: [244, 224, 206], m: [240, 188, 168], h: [255, 222, 204], d: [222, 168, 150], b: [240, 236, 222] },
+  chickenCooked: { o: [224, 176, 114], m: [200, 138, 74], h: [230, 178, 116], d: [158, 98, 46], b: [240, 236, 222] },
 };
 
 function buildIcons() {
@@ -1054,6 +1557,7 @@ function hudIcon(name, state, variant) {
     food: { K: [30, 16, 8], M: [196, 112, 52], H: [236, 160, 90], W: [240, 236, 220] },
     bubble: { K: [20, 40, 90], B: [70, 140, 240], W: [220, 240, 255] },
     heartPoison: { K: [20, 16, 8], R: [148, 132, 20], W: [220, 214, 120] },
+    heartWither: { K: [8, 8, 8], R: [52, 44, 44], W: [128, 118, 118] },
     foodHunger: { K: [20, 30, 8], M: [96, 140, 40], H: [140, 186, 80], W: [214, 230, 190] },
     armor: { K: [24, 24, 26], R: [196, 196, 204], W: [240, 240, 246] },
   }[name + (variant || '')];

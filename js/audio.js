@@ -182,8 +182,119 @@ const Sound = {
         this.noiseBurst('lowpass', 320, 1, 0.3, 0.9, 0, 0.7, d);
         this.voice(d, { type: 'sine', f0: 95, f1: 45, dur: 0.3, gain: 0.5 });
         break;
+      case 'villager.yes':
+        this.voice(d, { f0: 240 * r, f1: 300 * r, dur: 0.2, gain: 0.22, filter: 'bandpass', ff: 1000, q: 2, attack: 0.03 });
+        this.voice(d, { f0: 280 * r, f1: 330 * r, dur: 0.22, gain: 0.2, filter: 'bandpass', ff: 1050, q: 2, delay: 0.2, attack: 0.03 });
+        break;
+      // creepers: silent until they hiss
+      case 'creeper.fuse': {
+        const dd = this.spatial(x, y, z, 24);
+        if (dd) { dd.gain.value = Math.max(dd.gain.value, 0.35); this.noiseBurst('highpass', 2600, 0.6, 1.5, 0.6, 0, 1, dd); this.noiseBurst('bandpass', 4200, 2, 1.3, 0.25, 0.1, 1, dd); }
+        break;
+      }
+      case 'creeper.hurt': case 'creeper.death':
+        this.noiseBurst('bandpass', 1600 * r, 1.4, kind === 'death' ? 0.6 : 0.25, 0.45, 0, 1, d);
+        this.voice(d, { type: 'triangle', f0: 300 * r, f1: kind === 'death' ? 90 : 200, dur: kind === 'death' ? 0.5 : 0.2, gain: 0.12 });
+        break;
+      // chickens: clucks
+      case 'chicken.idle':
+        for (let i = 0; i < 3; i++) this.voice(d, { type: 'square', f0: (720 + R() * 140) * r, f1: 520 * r, dur: 0.07, gain: 0.07, filter: 'bandpass', ff: 1400, q: 3, delay: i * 0.13 });
+        break;
+      case 'chicken.hurt': this.voice(d, { type: 'square', f0: 1100 * r, f1: 700 * r, dur: 0.14, gain: 0.09, filter: 'bandpass', ff: 1600, q: 2 }); break;
+      case 'chicken.death': this.voice(d, { type: 'square', f0: 1000 * r, f1: 400 * r, dur: 0.35, gain: 0.09, filter: 'bandpass', ff: 1400, q: 2 }); break;
+      case 'chicken.plop': this.noiseBurst('lowpass', 500, 2, 0.08, 0.5, 0, 1, d); this.voice(d, { type: 'sine', f0: 260, f1: 140, dur: 0.1, gain: 0.25 }); break;
+      // wolves: barks, a growl when biting, a yelp when hurt
+      case 'wolf.idle':
+        if (R() < 0.5) { this.voice(d, { f0: 420 * r, f1: 300 * r, dur: 0.12, gain: 0.22, filter: 'lowpass', ff: 1400, q: 3 }); this.voice(d, { f0: 440 * r, f1: 300 * r, dur: 0.12, gain: 0.2, filter: 'lowpass', ff: 1400, q: 3, delay: 0.22 }); }
+        else for (let i = 0; i < 4; i++) this.noiseBurst('bandpass', 1100, 1.5, 0.1, 0.25, i * 0.16, 1, d);
+        break;
+      case 'wolf.growl': this.voice(d, { f0: 110 * r, f1: 90 * r, dur: 0.45, gain: 0.3, filter: 'lowpass', ff: 500, q: 4, vib: 28, vibDepth: 18 }); break;
+      case 'wolf.hurt': this.voice(d, { f0: 900 * r, f1: 600 * r, dur: 0.18, gain: 0.22, filter: 'bandpass', ff: 1500, q: 2 }); break;
+      case 'wolf.death': this.voice(d, { f0: 800 * r, f1: 250 * r, dur: 0.7, gain: 0.22, filter: 'bandpass', ff: 1300, q: 2, sustain: true }); break;
+      // ----- the Nether -----
+      case 'ghast.idle':   // a far, sad wail
+        this.voice(d, { type: 'triangle', f0: 520 * r, f1: 380 * r, dur: 1.6, gain: 0.16, filter: 'bandpass', ff: 900, q: 2, vib: 5, vibDepth: 25, sustain: true, attack: 0.3 });
+        this.voice(d, { type: 'sine', f0: 780 * r, f1: 560 * r, dur: 1.4, gain: 0.08, vib: 6, vibDepth: 30, sustain: true, attack: 0.3, delay: 0.1 });
+        break;
+      case 'ghast.charge':   // the scream before it spits
+        this.voice(d, { type: 'sawtooth', f0: 900 * r, f1: 1400 * r, dur: 0.7, gain: 0.18, filter: 'bandpass', ff: 1600, q: 2, vib: 14, vibDepth: 60 });
+        this.voice(d, { type: 'square', f0: 640 * r, f1: 1000 * r, dur: 0.6, gain: 0.06, filter: 'lowpass', ff: 2400, q: 1 });
+        break;
+      case 'ghast.shoot': case 'blaze.shoot':
+        this.noiseBurst('lowpass', type === 'ghast' ? 700 : 1200, 1, type === 'ghast' ? 0.6 : 0.35, 0.5, 0, type === 'ghast' ? 0.6 : 0.9, d);
+        this.voice(d, { type: 'sawtooth', f0: 160, f1: 60, dur: 0.4, gain: 0.12, filter: 'lowpass', ff: 600 });
+        break;
+      case 'ghast.hurt': this.voice(d, { type: 'sawtooth', f0: 1300 * r, f1: 900 * r, dur: 0.4, gain: 0.16, filter: 'bandpass', ff: 1800, q: 2, vib: 20, vibDepth: 80 }); break;
+      case 'ghast.death': this.voice(d, { type: 'sawtooth', f0: 1100 * r, f1: 200 * r, dur: 1.6, gain: 0.18, filter: 'bandpass', ff: 1400, q: 1.5, vib: 9, vibDepth: 60, sustain: true }); break;
+      case 'zombified_piglin.idle': case 'piglin.idle':
+        this.voice(d, { f0: (type === 'piglin' ? 210 : 150) * r, f1: (type === 'piglin' ? 160 : 110) * r, dur: 0.22, gain: 0.26, filter: 'lowpass', ff: 800, q: 4, vib: 30, vibDepth: 14 });
+        this.voice(d, { f0: (type === 'piglin' ? 230 : 160) * r, f1: (type === 'piglin' ? 150 : 100) * r, dur: 0.26, gain: 0.24, filter: 'lowpass', ff: 760, q: 4, vib: 28, vibDepth: 14, delay: 0.26 });
+        break;
+      case 'zombified_piglin.hurt': case 'piglin.hurt': this.voice(d, { f0: 420 * r, f1: 260 * r, dur: 0.2, gain: 0.26, filter: 'lowpass', ff: 1300, q: 4, vib: 35, vibDepth: 20 }); break;
+      case 'zombified_piglin.death': case 'piglin.death': this.voice(d, { f0: 360 * r, f1: 90 * r, dur: 0.8, gain: 0.26, filter: 'lowpass', ff: 1000, q: 4, vib: 25, vibDepth: 20, sustain: true }); break;
+      case 'piglin.admire':   // a pleased snort
+        this.voice(d, { f0: 300 * r, f1: 420 * r, dur: 0.18, gain: 0.24, filter: 'lowpass', ff: 1100, q: 4, vib: 30, vibDepth: 18 });
+        this.voice(d, { f0: 340 * r, f1: 480 * r, dur: 0.2, gain: 0.22, filter: 'lowpass', ff: 1100, q: 4, vib: 30, vibDepth: 18, delay: 0.22 });
+        break;
+      case 'blaze.idle':   // a rattling breath
+        this.noiseBurst('bandpass', 500 * r, 1.5, 0.7, 0.35, 0, 0.6, d);
+        this.noiseBurst('bandpass', 380 * r, 1.5, 0.8, 0.3, 0.8, 0.5, d);
+        break;
+      case 'blaze.hurt': for (let i = 0; i < 3; i++) this.noiseBurst('bandpass', 2600 + R() * 1200, 6, 0.06, 0.4, i * 0.05, 1, d); this.voice(d, { f0: 400 * r, f1: 250 * r, dur: 0.25, gain: 0.12, filter: 'bandpass', ff: 900, q: 3 }); break;
+      case 'blaze.death': this.noiseBurst('lowpass', 600, 1, 1.2, 0.5, 0, 0.5, d); this.voice(d, { f0: 300 * r, f1: 60 * r, dur: 1.1, gain: 0.14, filter: 'bandpass', ff: 700, q: 2, sustain: true }); break;
+      case 'magma_cube.jump': case 'magma_cube.idle':
+        this.noiseBurst('lowpass', 420, 2, 0.16, 0.45, 0, 0.7, d);
+        this.voice(d, { type: 'sine', f0: 110 * r, f1: 70 * r, dur: 0.18, gain: 0.25 });
+        break;
+      case 'magma_cube.hurt': case 'magma_cube.death': this.noiseBurst('lowpass', 900, 3, 0.22, 0.5, 0, 0.9, d); this.voice(d, { type: 'sine', f0: 200 * r, f1: 90 * r, dur: 0.25, gain: 0.22 }); break;
+      case 'wither_skeleton.idle': for (let i = 0; i < 5; i++) this.noiseBurst('bandpass', 1600 * r, 5, 0.04, 0.4, i * 0.07 + R() * 0.02, 1, d); break;
+      case 'wither_skeleton.hurt': for (let i = 0; i < 4; i++) this.noiseBurst('bandpass', 1500 + R() * 900, 5, 0.04, 0.45, i * 0.04, 1, d); break;
+      case 'wither_skeleton.death': for (let i = 0; i < 10; i++) this.noiseBurst('bandpass', 1300 + R() * 1000, 5, 0.04, 0.4, i * 0.05 + R() * 0.03, 1, d); break;
     }
   },
+  // ---- the newer things: chests, buckets, experience, enchanting, trading, fishing, throwing ----
+  chest(open, x, y, z) {
+    const d = this.spatial(x, y, z, 16);
+    if (!d) return;
+    this.noiseBurst('bandpass', open ? 700 : 500, 2, 0.22, 0.5, 0, 1, d);
+    this.voice(d, { type: 'triangle', f0: open ? 160 : 210, f1: open ? 260 : 120, dur: 0.25, gain: 0.14 });
+    if (!open) this.noiseBurst('lowpass', 400, 1, 0.08, 0.6, 0.18, 1, d);
+  },
+  bucket(fill, lava) {
+    if (!this.ctx) return;
+    if (lava) { this.noiseBurst('lowpass', 300, 1, 0.5, 0.5); this.tone(90, 0.4, 'sine', 0.2, 60); return; }
+    for (let i = 0; i < 4; i++) this.noiseBurst('lowpass', 900 + (fill ? i : -i) * 200, 1, 0.12, 0.35, i * 0.07);
+  },
+  fizz(x, y, z) {
+    const d = this.spatial(x, y, z, 16);
+    if (d) { this.noiseBurst('highpass', 3500, 0.7, 0.6, 0.45, 0, 1, d); this.noiseBurst('highpass', 5000, 0.7, 0.4, 0.2, 0.15, 1, d); }
+  },
+  orb() { if (this.ctx) this.tone(1300 + Math.random() * 900, 0.12, 'sine', 0.12, 1900 + Math.random() * 600); },
+  levelUp() {
+    if (!this.ctx) return;
+    [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.35, 'triangle', 0.16, f * 1.01, i * 0.09));
+  },
+  enchant() {
+    if (!this.ctx) return;
+    for (let i = 0; i < 6; i++) this.tone(900 + Math.random() * 1400, 0.5, 'sine', 0.07, 2600, i * 0.06);
+    this.noiseBurst('highpass', 5000, 1, 0.6, 0.12);
+  },
+  trade() { if (this.ctx) { this.tone(880, 0.1, 'triangle', 0.15, 1100); this.tone(1320, 0.14, 'triangle', 0.12, 1600, 0.08); } },
+  drink() { if (this.ctx) for (let i = 0; i < 3; i++) this.noiseBurst('lowpass', 600, 2, 0.1, 0.4, i * 0.12); },
+  milk(x, y, z) { const d = this.spatial(x, y, z, 12); if (d) for (let i = 0; i < 3; i++) this.noiseBurst('lowpass', 900, 1.5, 0.1, 0.4, i * 0.1, 1, d); },
+  throw() { if (this.ctx) this.noiseBurst('bandpass', 900, 0.8, 0.16, 0.25); },
+  cast() { if (this.ctx) { this.noiseBurst('bandpass', 1500, 0.8, 0.25, 0.3); this.tone(600, 0.2, 'triangle', 0.06, 300); } },
+  splashSmall(x, y, z, big) {
+    const d = this.spatial(x, y, z, 24);
+    if (d) { this.noiseBurst('lowpass', big ? 1600 : 1200, 0.7, big ? 0.35 : 0.2, big ? 0.6 : 0.35, 0, 1, d); this.noiseBurst('bandpass', 2600, 1, 0.15, 0.2, 0.05, 1, d); }
+  },
+  glass(x, y, z) {
+    const d = this.spatial(x, y, z, 24);
+    if (!d) return;
+    this.noiseBurst('highpass', 3500, 1, 0.15, 0.5, 0, 1, d);
+    for (let i = 0; i < 4; i++) this.tone(2400 + Math.random() * 1800, 0.25, 'sine', 0.1, 900, i * 0.03, d);
+  },
+  eggBreak(x, y, z) { const d = this.spatial(x, y, z, 16); if (d) this.noiseBurst('bandpass', 1800, 1.2, 0.1, 0.4, 0, 1, d); },
   door(open, x, y, z) {
     const d = this.spatial(x, y, z, 16);
     if (!d) return;
@@ -194,6 +305,69 @@ const Sound = {
     if (!this.ctx) return;
     this.noiseBurst('bandpass', 2600, 2, 0.08, 0.35);
     this.tone(700, 0.1, 'triangle', 0.12, 1000, 0.04);
+  },
+  // ----- nether portals, fire -----
+  portalOpen(x, y, z) {
+    const d = this.spatial(x, y, z, 24);
+    if (!d) return;
+    this.voice(d, { type: 'sine', f0: 120, f1: 480, dur: 1.4, gain: 0.3, vib: 7, vibDepth: 30, sustain: true, attack: 0.05 });
+    this.noiseBurst('bandpass', 800, 1.5, 1.2, 0.3, 0, 0.5, d);
+  },
+  // the hum near a portal
+  portalHum(x, y, z) {
+    const d = this.spatial(x, y, z, 10);
+    if (!d) return;
+    this.voice(d, { type: 'sine', f0: 92, f1: 88, dur: 3, gain: 0.2, vib: 3, vibDepth: 6, sustain: true, attack: 0.8 });
+    this.voice(d, { type: 'triangle', f0: 184, f1: 190, dur: 3, gain: 0.05, vib: 5, vibDepth: 12, sustain: true, attack: 0.8 });
+  },
+  // a rising whoosh while a portal pulls the player in
+  portalTrigger() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.voice(this.sfx, { type: 'sine', f0: 90, f1: 420, dur: 4, gain: 0.22, vib: 6, vibDepth: 18, sustain: true, attack: 0.4 });
+    this.voice(this.sfx, { type: 'triangle', f0: 180, f1: 840, dur: 4, gain: 0.06, vib: 9, vibDepth: 30, sustain: true, attack: 0.6 });
+  },
+  portalTravel() {
+    if (!this.ctx) return;
+    this.noiseBurst('lowpass', 1400, 1, 1.4, 0.55, 0, 0.5);
+    this.tone(520, 1.2, 'sine', 0.2, 120);
+  },
+  fireCrackle(x, y, z) {
+    const d = this.spatial(x, y, z, 10);
+    if (!d) return;
+    for (let i = 0; i < 4; i++) this.noiseBurst('highpass', 2400 + Math.random() * 2000, 1, 0.03, 0.25 + Math.random() * 0.2, Math.random() * 0.5, 1, d);
+    this.noiseBurst('lowpass', 300, 0.7, 0.8, 0.12, 0, 0.4, d);
+  },
+  fireball(x, y, z) {
+    const d = this.spatial(x, y, z, 16);
+    if (d) this.noiseBurst('lowpass', 900, 1, 0.45, 0.5, 0, 0.8, d);
+  },
+  extinguish(x, y, z) {
+    const d = this.spatial(x, y, z, 12);
+    if (d) this.noiseBurst('highpass', 2000, 0.8, 0.35, 0.4, 0, 1, d);
+  },
+  // the Nether: a low rumbling drone, and darker music
+  setNether(on) {
+    this.netherMood = on;
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (on && !this.netherSrc) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise; src.loop = true; src.playbackRate.value = 0.25;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 140; lp.Q.value = 2;
+      const g = ctx.createGain(); g.gain.value = 0;
+      const lfo = ctx.createOscillator(), lg = ctx.createGain();
+      lfo.frequency.value = 0.07; lg.gain.value = 60; lfo.connect(lg); lg.connect(lp.frequency);
+      src.connect(lp); lp.connect(g); g.connect(this.sfx);
+      src.start(); lfo.start();
+      g.gain.setTargetAtTime(0.5, ctx.currentTime, 1.5);
+      this.netherSrc = src; this.netherLfo = lfo; this.netherGain = g;
+    } else if (!on && this.netherSrc) {
+      const src = this.netherSrc, lfo = this.netherLfo;
+      this.netherGain.gain.setTargetAtTime(0, ctx.currentTime, 0.6);
+      setTimeout(() => { try { src.stop(); lfo.stop(); } catch (e) { /* already stopped */ } }, 3000);
+      this.netherSrc = null; this.netherLfo = null; this.netherGain = null;
+    }
   },
   // looping rain hiss; muffled under a roof
   rain(level, muffled) {
@@ -352,10 +526,12 @@ const Sound = {
   },
   playPhrase() {
     const ctx = this.ctx;
-    const roots = [261.63, 220.0, 174.61, 196.0]; // C A F G
-    const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
+    // in the Nether: low, minor and slow
+    const dark = !!this.netherMood;
+    const roots = dark ? [130.81, 116.54, 98.0] : [261.63, 220.0, 174.61, 196.0]; // C A F G (Nether: C Bb G)
+    const scale = dark ? [0, 3, 5, 6, 7, 10, 12, 15] : [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
     const root = roots[Math.random() * roots.length | 0];
-    const base = 261.63;
+    const base = dark ? 196.0 : 261.63;
     let t = ctx.currentTime + 0.1;
     const n = 6 + (Math.random() * 8 | 0);
     this.note(root / 2, t, 6, 0.16);

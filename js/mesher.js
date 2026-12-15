@@ -209,10 +209,8 @@ function meshChunk(world, chunk) {
         if (b === 0) continue;
         const rt = B_RENDER[b];
         const lx = x - RP, lz = z - RP;
-        if (rt === R_CUBE || rt === R_FLUID) {
-          const isFluid = rt === R_FLUID;
+        if (rt === R_CUBE) {
           const out = B_TRANS[b] ? geoTrans : geoOpaque;
-          const lowered = isFluid && blockAt(i + RA, y + 1) !== b;
           const tiles = B_FACES[b];
           for (let f = 0; f < 6; f++) {
             const ny = f === 2 ? y + 1 : f === 3 ? y - 1 : y;
@@ -221,10 +219,20 @@ function meshChunk(world, chunk) {
             if (nb !== 0) {
               if (B_OPAQUE[nb]) continue;
               if (nb === b && B_CULLSELF[b]) continue;
-              if (isFluid && B_RENDER[nb] === R_FLUID && f !== 2) continue;
             }
-            if (isFluid && f === 3 && nb !== 0 && B_SOLID[nb]) continue;
-            emitFace(out, f, lx, y, lz, i, ny, tiles[f], lowered, isFluid, top);
+            emitFace(out, f, lx, y, lz, i, ny, tiles[f], null, false, top);
+          }
+        } else if (rt === R_FLUID) {
+          // the surface slopes: each top corner takes the average level of the fluid cells around it
+          const kind = B_LIQ[b], out = B_TRANS[b] ? geoTrans : geoOpaque, tiles = B_FACES[b];
+          const fh = B_LIQ[blockAt(i + RA, y + 1)] === kind ? null : fluidCorners(i, y, kind, top);
+          for (let f = 0; f < 6; f++) {
+            const ny = f === 2 ? y + 1 : f === 3 ? y - 1 : y;
+            const ni = i + FACE_OFF[f];
+            const nb = blockAt(ni, ny);
+            if (B_LIQ[nb] === kind) continue;
+            if (nb !== 0 && (B_OPAQUE[nb] || (f === 3 && B_SOLID[nb]))) continue;
+            emitFace(out, f, lx, y, lz, i, ny, tiles[f], fh, true, top);
           }
         } else if (rt === R_CROSS) {
           emitCross(geoOpaque, lx, y, lz, i, B_FACES[b][0]);
@@ -240,12 +248,21 @@ function meshChunk(world, chunk) {
           // bars towards neighbouring fences and solid blocks
           for (let f = 0; f < 4; f++) {
             const n = i + (f === 0 ? -RW : f === 1 ? 1 : f === 2 ? RW : -1), nb = rBlocks[n];
-            if (nb !== B.FENCE && !(B_OPAQUE[nb] && B_SOLID[nb])) continue;
+            if (B_RENDER[nb] !== R_FENCE && !(B_OPAQUE[nb] && B_SOLID[nb])) continue;
             emitBox(geoOpaque, lx, y, lz, i, top, rotBox([7 / 16, 6 / 16, 0, 9 / 16, 9 / 16, 6 / 16], f), tiles);
             emitBox(geoOpaque, lx, y, lz, i, top, rotBox([7 / 16, 12 / 16, 0, 9 / 16, 15 / 16, 6 / 16], f), tiles);
           }
-        } else if (rt === R_STAIRS || rt === R_DOOR || rt === R_SLAB) {
+        } else if (rt === R_STAIRS || rt === R_DOOR || rt === R_SLAB || rt === R_BOX) {
           for (const bx of shapeBoxes(b)) emitBox(geoOpaque, lx, y, lz, i, top, bx, B_FACES[b]);
+        } else if (rt === R_BED) {
+          // the blanket and pillow are drawn turned the way the bed faces
+          emitBox(geoOpaque, lx, y, lz, i, top, shapeBoxes(b)[0], B_FACES[b], BLOCKS[b].facing);
+        } else if (rt === R_PORTAL) {
+          // a 4 px thick glowing pane; no faces between two cells of the same portal
+          const box = BLOCKS[b].axis ? [6 / 16, 0, 0, 10 / 16, 1, 1] : [0, 0, 6 / 16, 1, 1, 10 / 16];
+          emitBox(geoTrans, lx, y, lz, i, top, box, B_FACES[b], undefined, b, EMISSIVE);
+        } else if (rt === R_FIRE) {
+          emitFire(geoOpaque, lx, y, lz, i, B_FACES[b][0]);
         }
       }
     }
@@ -253,7 +270,32 @@ function meshChunk(world, chunk) {
   return { opaque: geoOpaque.toGeometry(), trans: geoTrans.toGeometry() };
 }
 
-function emitFace(out, f, x, y, z, i, ny, tile, lowered, isFluid, top) {
+// fluid height (0..1) in region cell j at height y, or -1 when it holds no fluid of this kind
+function fluidCellH(j, y, kind, top) {
+  const b = rBlocks[j];
+  if (B_LIQ[b] !== kind) return -1;
+  if (y + 1 <= top && B_LIQ[rBlocks[j + RA]] === kind) return 1;
+  return B_FAMT[b] / 9;
+}
+
+// heights of the four top corners of a fluid cell, [x0z0, x1z0, x0z1, x1z1]: the weighted average of the
+// up to four fluid cells sharing each corner (full when one of them has fluid above), as in the original
+const FLUID_CORNERS = new Float32Array(4);
+function fluidCorners(i, y, kind, top) {
+  for (let cz = 0; cz < 2; cz++) for (let cx = 0; cx < 2; cx++) {
+    let sum = 0, wt = 0, full = false;
+    for (let dz = cz - 1; dz <= cz && !full; dz++) for (let dx = cx - 1; dx <= cx; dx++) {
+      const j = i + dx + dz * RW, h = fluidCellH(j, y, kind, top);
+      if (h >= 1) { full = true; break; }
+      if (h >= 0) { const k = h >= 0.8 ? 10 : 1; sum += h * k; wt += k; } else if (!B_SOLID[rBlocks[j]]) wt += 1;
+    }
+    FLUID_CORNERS[cx + cz * 2] = full ? 1 : wt ? sum / wt : 0.89;
+  }
+  return FLUID_CORNERS;
+}
+
+// fh: corner heights of a fluid's top (null: the full block)
+function emitFace(out, f, x, y, z, i, ny, tile, fh, isFluid, top) {
   const F = FACE_DEF[f];
   const n = F.n, u = F.u, v = F.v, o = F.o;
   const ni = i + FACE_OFF[f];
@@ -283,12 +325,12 @@ function emitFace(out, f, x, y, z, i, ny, tile, lowered, isFluid, top) {
     if (!s2) { if (s2y > top) { sky += 15; } else { sky += rSky[s2i]; blk += rBlk[s2i]; } cnt++; }
     if (!cc && !(s1 && s2)) { if (ccy > top) { sky += 15; } else { sky += rSky[cci]; blk += rBlk[cci]; } cnt++; }
     // corner position
-    let px = x + o[0] + a * u[0] + bb * v[0];
-    let py = y + o[1] + a * u[1] + bb * v[1];
-    let pz = z + o[2] + a * u[2] + bb * v[2];
-    if (lowered && py === y + 1) py = y + 0.875;
+    const ox = o[0] + a * u[0] + bb * v[0], oy = o[1] + a * u[1] + bb * v[1], oz = o[2] + a * u[2] + bb * v[2];
+    const px = x + ox, pz = z + oz;
+    let py = y + oy;
+    if (fh && oy === 1) py = y + fh[ox + oz * 2];
     let tv = bb;
-    if (lowered && f !== 2 && f !== 3 && bb === 1) tv = 0.875;
+    if (fh && f !== 2 && f !== 3 && bb === 1) tv = py - y;
     const uu = tuv.u0 + UV_EPS + a * (du - 2 * UV_EPS);
     const vv = tuv.v0 + UV_EPS + tv * (du - 2 * UV_EPS);
     const aoF = isFluid ? 1 : AO_CURVE[ao];
@@ -373,9 +415,38 @@ function emitCrop(out, x, y, z, i, tile) {
   }
 }
 
+// flames: two crossed planes and four planes just inside the cell's sides, drawn full bright
+function emitFire(out, x, y, z, i, tile) {
+  const t = tileUV(tile), s = rSky[i] / 15, bl = rBlk[i] / 15;
+  const u0 = t.u0 + UV_EPS, u1 = t.u1 - UV_EPS, v0 = t.v0 + UV_EPS, v1 = t.v1 - UV_EPS;
+  const e = 0.12, f = 0.88, H = 1.1;
+  const quads = [
+    [[0, 0, 0], [1, 0, 1], [1, H, 1], [0, H, 0]], [[1, 0, 1], [0, 0, 0], [0, H, 0], [1, H, 1]],
+    [[1, 0, 0], [0, 0, 1], [0, H, 1], [1, H, 0]], [[0, 0, 1], [1, 0, 0], [1, H, 0], [0, H, 1]],
+    [[e, 0, 0], [e, 0, 1], [e, H, 1], [e, H, 0]], [[e, 0, 1], [e, 0, 0], [e, H, 0], [e, H, 1]],
+    [[f, 0, 1], [f, 0, 0], [f, H, 0], [f, H, 1]], [[f, 0, 0], [f, 0, 1], [f, H, 1], [f, H, 0]],
+    [[0, 0, e], [1, 0, e], [1, H, e], [0, H, e]], [[1, 0, e], [0, 0, e], [0, H, e], [1, H, e]],
+    [[1, 0, f], [0, 0, f], [0, H, f], [1, H, f]], [[0, 0, f], [1, 0, f], [1, H, f], [0, H, f]],
+  ];
+  out.ensure(quads.length * 4);
+  for (const q of quads) {
+    out.vert(x + q[0][0], y + q[0][1], z + q[0][2], u0, v0, s, bl, EMISSIVE);
+    out.vert(x + q[1][0], y + q[1][1], z + q[1][2], u1, v0, s, bl, EMISSIVE);
+    out.vert(x + q[2][0], y + q[2][1], z + q[2][2], u1, v1, s, bl, EMISSIVE);
+    out.vert(x + q[3][0], y + q[3][1], z + q[3][2], u0, v1, s, bl, EMISSIVE);
+    out.quadIdx(false);
+  }
+}
+
+// a face shade above this makes the face glow at full brightness, whatever the light (portals, fire)
+const EMISSIVE = 2;
+
 // an axis-aligned box inside the cell (block units). A face on the cell's border is left out when the
-// neighbour there is opaque; faces take the light of the cell or of the open neighbour they face.
-function emitBox(out, lx, y, lz, i, top, bx, tiles) {
+// neighbour there is opaque (or is `selfId`, the same block: portal panes); faces take the light of the cell
+// or of the open neighbour they face.
+// topRot: a facing; the top texture is turned so its upper edge lies on that side (beds)
+// shade: a fixed shade for every face (EMISSIVE: full bright)
+function emitBox(out, lx, y, lz, i, top, bx, tiles, topRot, selfId, shade) {
   const x0 = bx[0], y0 = bx[1], z0 = bx[2], x1 = bx[3], y1 = bx[4], z1 = bx[5];
   out.ensure(24);
   for (let f = 0; f < 6; f++) {
@@ -387,18 +458,23 @@ function emitBox(out, lx, y, lz, i, top, bx, tiles) {
       if (ny > top) sky = 15;
       else {
         const n = i + FACE_OFF[f], nb = rBlocks[n];
-        if (B_OPAQUE[nb]) continue;
+        if (B_OPAQUE[nb] || (selfId && nb === selfId)) continue;
         sky = Math.max(sky, rSky[n]); blk = Math.max(blk, rBlk[n]);
       }
     }
-    const t = tileUV(tiles[f]), du = t.u1 - t.u0, sh = FACE_DEF[f].shade;
+    const t = tileUV(tiles[f]), du = t.u1 - t.u0, sh = shade || FACE_DEF[f].shade;
     for (let c = 0; c < 4; c++) {
       const a = c === 1 || c === 2 ? 1 : 0, b = c >= 2 ? 1 : 0;
       let px, py, pz, u, v;
       switch (f) {
         case 0: px = x1; py = y0 + b * (y1 - y0); pz = z1 - a * (z1 - z0); u = 1 - pz; v = py; break;
         case 1: px = x0; py = y0 + b * (y1 - y0); pz = z0 + a * (z1 - z0); u = pz; v = py; break;
-        case 2: py = y1; px = x0 + a * (x1 - x0); pz = z1 - b * (z1 - z0); u = px; v = 1 - pz; break;
+        case 2: {
+          py = y1; px = x0 + a * (x1 - x0); pz = z1 - b * (z1 - z0);
+          const r = topRot | 0, qx = r === 0 ? px : r === 1 ? pz : r === 2 ? 1 - px : 1 - pz, qz = r === 0 ? pz : r === 1 ? 1 - px : r === 2 ? 1 - pz : px;
+          u = qx; v = 1 - qz;
+          break;
+        }
         case 3: py = y0; px = x0 + a * (x1 - x0); pz = z0 + b * (z1 - z0); u = px; v = pz; break;
         case 4: pz = z1; px = x0 + a * (x1 - x0); py = y0 + b * (y1 - y0); u = px; v = py; break;
         default: pz = z0; px = x1 - a * (x1 - x0); py = y0 + b * (y1 - y0); u = 1 - px; v = py;
@@ -430,17 +506,22 @@ uniform float fogNear;
 uniform float fogFar;
 uniform float alphaTest;
 uniform float opacity;
+uniform float ambient;
 varying vec2 vUv;
 varying vec3 vLight;
 varying float vDist;
 void main() {
   vec4 tex = texture2D(map, vUv);
   if (tex.a < alphaTest) discard;
-  float sky = pow(0.8, (1.0 - vLight.x) * 15.0) * daylight;
-  float blk = vLight.y > 0.01 ? pow(0.8, (1.0 - vLight.y) * 15.0) : 0.0;
-  vec3 light = max(vec3(sky), vec3(blk) * vec3(1.0, 0.86, 0.66));
-  light = max(light, vec3(0.035));
-  vec3 col = tex.rgb * light * vLight.z;
+  vec3 col;
+  if (vLight.z > 1.5) col = tex.rgb;   // glowing (portal, fire)
+  else {
+    float sky = pow(0.8, (1.0 - vLight.x) * 15.0) * daylight;
+    float blk = vLight.y > 0.01 ? pow(0.8, (1.0 - vLight.y) * 15.0) : 0.0;
+    vec3 light = max(vec3(sky), vec3(blk) * vec3(1.0, 0.86, 0.66));
+    light = max(light, vec3(ambient));
+    col = tex.rgb * light * vLight.z;
+  }
   float f = smoothstep(fogNear, fogFar, vDist);
   gl_FragColor = vec4(mix(col, fogColor, f), tex.a * opacity);
 }`;
@@ -448,7 +529,7 @@ void main() {
 function makeVoxelMaterials(texture) {
   const shared = {
     map: { value: texture }, daylight: { value: 1 }, fogColor: { value: new THREE.Color(0xa8c8ff) },
-    fogNear: { value: 60 }, fogFar: { value: 100 },
+    fogNear: { value: 60 }, fogFar: { value: 100 }, ambient: { value: 0.035 },
   };
   const opaque = new THREE.ShaderMaterial({
     uniforms: Object.assign({}, shared, { alphaTest: { value: 0.5 }, opacity: { value: 1 } }),

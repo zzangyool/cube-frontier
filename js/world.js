@@ -20,7 +20,7 @@ class Chunk {
     this.meshed = false;
     this.meshOpaque = null;
     this.meshTrans = null;
-    this.crops = new Set();   // block indices of crops (they grow over time)
+    this.ticks = new Set();   // block indices of blocks that act over time (crops, sugar cane, spawners, enchanting tables)
   }
 }
 
@@ -42,6 +42,7 @@ class World {
     this.urgent = new Set();         // chunks to remesh ASAP
     this._last = null;
     this.villages = new VillageGen(this);
+    this.nether = new NetherGen(this);
   }
 
   getChunk(cx, cz) {
@@ -87,7 +88,7 @@ class World {
     if (!m) { m = new Map(); this.mods.set(sk, m); }
     m.set(i, id);
     if (id !== B.AIR && y > c.maxY) c.maxY = y;
-    if (id > 0 && BLOCKS[id].crop) c.crops.add(i);
+    if (id > 0 && BLOCKS[id].tick) c.ticks.add(i);
     c.dirty = true; c.lightStale = true;
     this.urgent.add(c);
     // neighbours: faces on borders need a fast update, light changes a lazy one
@@ -101,7 +102,14 @@ class World {
       if (nearX && nearZ) this.urgent.add(n);
     }
     if (this.onSet) this.onSet(x, y, z, id);   // LAN: share the change
+    if (this.onChange) this.onChange(x, y, z, id);   // fluids nearby may flow
     return true;
+  }
+
+  // was this block made by world generation (not placed or changed by a player)?
+  isNatural(x, y, z) {
+    const m = this.mods.get((x >> 4) + ',' + (z >> 4));
+    return !m || !m.has(bidx(x & 15, y, z & 15));
   }
 
   // apply a change that came from another player: chunks that aren't loaded here only record it
@@ -159,6 +167,7 @@ class World {
   }
 
   biomeName(x, z) {
+    if (inNether(x)) return this.nether.biomeName(x, z);
     const c = this.columnInfo(x, z);
     if (c.h < SEA - 1) return c.river > 0.3 ? '강' : '바다';
     if (c.h <= SEA + 1) return '해변';
@@ -169,6 +178,8 @@ class World {
   }
 
   generate(chunk) {
+    // far to the east lies the Nether
+    if (inNether(chunk.cx * CS)) { this.nether.generate(chunk); this.applyMods(chunk, chunk.maxY); return; }
     const b = chunk.blocks;
     const bx = chunk.cx * CS, bz = chunk.cz * CS;
     const rng = mulberry32(hash3i(this.seed, chunk.cx, 77, chunk.cz));
@@ -231,6 +242,10 @@ class World {
     vein(B.IRON_ORE, 11, 7, 3, 64);
     vein(B.GOLD_ORE, 3, 6, 3, 32);
     vein(B.DIAMOND_ORE, 2, 5, 2, 16);
+    // newer features draw from their own random stream, so worlds made before them keep their trees and ores
+    const rng2 = mulberry32(hash3i(this.seed, chunk.cx, 9173, chunk.cz));
+    this.extraOres(chunk, infos, rng2);
+    this.placeDungeon(chunk, heights, rng2);
 
     // --- trees (none where a village stands) ---
     const villages = this.villages.near(chunk.cx, chunk.cz);
@@ -275,6 +290,7 @@ class World {
       else if (info.forest > 0.12 && r < grassP + 0.034) id = r < grassP + 0.029 ? B.MUSHROOM_BROWN : B.MUSHROOM_RED;
       if (id) b[bidx(x, h + 1, z)] = id;
     }
+    this.placeSugarCane(chunk, heights, rng2);
 
     // --- villages ---
     if (villages.length) {
@@ -282,16 +298,101 @@ class World {
       if (top > maxY) maxY = top;
     }
 
-    // --- player modifications ---
-    const m = this.mods.get(chunk.cx + ',' + chunk.cz);
+    this.applyMods(chunk, maxY);
+  }
+
+  // player modifications on top of the generated land
+  applyMods(chunk, maxY) {
+    const b = chunk.blocks, m = this.mods.get(chunk.cx + ',' + chunk.cz);
     if (m) for (const [i, id] of m) {
       b[i] = id;
       const y = i >> 8;
       if (id && y > maxY) maxY = y;
-      if (id > 0 && BLOCKS[id] && BLOCKS[id].crop) chunk.crops.add(i);
+      if (id > 0 && BLOCKS[id] && BLOCKS[id].tick) chunk.ticks.add(i);
     }
-
     chunk.maxY = Math.min(CH - 1, maxY + 1);
+  }
+
+  // lapis lazuli deep down everywhere; emerald, one block at a time, only under mountains
+  extraOres(chunk, infos, rng) {
+    const b = chunk.blocks;
+    {
+      let x = rng() * 16 | 0, y = 4 + (rng() * 28 | 0), z = rng() * 16 | 0;
+      for (let j = 0; j < 7; j++) {
+        if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && b[bidx(x, y, z)] === B.STONE) b[bidx(x, y, z)] = B.LAPIS_ORE;
+        const r = rng() * 3 | 0, s = rng() < 0.5 ? -1 : 1;
+        if (r === 0) x += s; else if (r === 1) y += s; else z += s;
+      }
+    }
+    if (infos[8 * 16 + 8].mount > 0.4) {
+      const n = 3 + (rng() * 6 | 0);
+      for (let i = 0; i < n; i++) {
+        const k = bidx(rng() * 16 | 0, 4 + (rng() * 28 | 0), rng() * 16 | 0);
+        if (b[k] === B.STONE) b[k] = B.EMERALD_ORE;
+      }
+    }
+  }
+
+  // a dungeon like the original's: a mossy cobblestone room with a monster spawner and up to two chests,
+  // only where a cave opens into it (1 to 5 holes in its walls); at most one per chunk
+  placeDungeon(chunk, heights, rng) {
+    const b = chunk.blocks;
+    for (let a = 0; a < 24; a++) {
+      const hx = rng() < 0.5 ? 2 : 3, hz = rng() < 0.5 ? 2 : 3;
+      const cx = hx + 1 + Math.floor(rng() * (14 - 2 * hx)), cz = hz + 1 + Math.floor(rng() * (14 - 2 * hz));
+      const y0 = 8 + Math.floor(rng() * 40);   // floor
+      if (y0 + 10 > heights[cz * 16 + cx]) continue;
+      let ok = true, open = 0;
+      for (let dx = -hx - 1; dx <= hx + 1 && ok; dx++) for (let dz = -hz - 1; dz <= hz + 1 && ok; dz++) {
+        const x = cx + dx, z = cz + dz;
+        if (!B_SOLID[b[bidx(x, y0, z)]] || !B_SOLID[b[bidx(x, y0 + 4, z)]]) ok = false;
+        for (let y = y0; y <= y0 + 4; y++) if (B_LIQ[b[bidx(x, y, z)]]) ok = false;
+        const wall = Math.abs(dx) === hx + 1 || Math.abs(dz) === hz + 1;
+        if (wall && b[bidx(x, y0 + 1, z)] === B.AIR && b[bidx(x, y0 + 2, z)] === B.AIR) open++;
+      }
+      if (!ok || open < 1 || open > 5) continue;
+      for (let dx = -hx - 1; dx <= hx + 1; dx++) for (let dz = -hz - 1; dz <= hz + 1; dz++) {
+        const wall = Math.abs(dx) === hx + 1 || Math.abs(dz) === hz + 1;
+        for (let y = y0; y <= y0 + 4; y++) {
+          const k = bidx(cx + dx, y, cz + dz);
+          if (y === y0) b[k] = rng() < 0.75 ? B.MOSSY_COBBLE : B.COBBLE;
+          else if (y === y0 + 4) b[k] = B.COBBLE;
+          else if (wall) { if (B_SOLID[b[k]]) b[k] = B.COBBLE; }   // the cave openings stay open
+          else b[k] = B.AIR;
+        }
+      }
+      const sk = bidx(cx, y0 + 1, cz);
+      b[sk] = B.SPAWNER + (rng() < 0.5 ? 0 : rng() < 0.5 ? 1 : 2);
+      chunk.ticks.add(sk);
+      // chests stand against a wall, their fronts facing into the room
+      for (let c = 0; c < 2; c++) for (let t = 0; t < 3; t++) {
+        const x = cx + Math.floor(rng() * (2 * hx + 1)) - hx, z = cz + Math.floor(rng() * (2 * hz + 1)) - hz, k = bidx(x, y0 + 1, z);
+        if (b[k] !== B.AIR) continue;
+        let walls = 0, face = 0;
+        for (let f = 0; f < 4; f++) {
+          const nb = b[bidx(x + FACE_DIRS[f][0], y0 + 1, z + FACE_DIRS[f][1])];
+          if (B_SOLID[nb] && !BLOCKS[nb].spawner && !BLOCKS[nb].container) { walls++; face = f; }
+        }
+        if (walls !== 1) continue;
+        b[k] = B.CHEST + ((face + 2) & 3);
+        break;
+      }
+      return;
+    }
+  }
+
+  // sugar cane at the water's edge, one to three blocks tall
+  placeSugarCane(chunk, heights, rng) {
+    const b = chunk.blocks;
+    for (let n = 0; n < 24; n++) {
+      const x = 1 + (rng() * 14 | 0), z = 1 + (rng() * 14 | 0), h = heights[z * 16 + x];
+      const g = b[bidx(x, h, z)];
+      if ((g !== B.GRASS && g !== B.SAND && g !== B.DIRT) || h < SEA || h > SEA + 3 || h + 4 >= CH) continue;
+      if (b[bidx(x, h + 1, z)] !== B.AIR && b[bidx(x, h + 1, z)] !== B.TALL_GRASS) continue;
+      if (!DIRS4.some(([dx, dz]) => isWater(b[bidx(x + dx, h, z + dz)]))) continue;
+      const tall = 1 + (rng() * 3 | 0);
+      for (let y = h + 1; y <= h + tall; y++) { b[bidx(x, y, z)] = B.SUGAR_CANE; chunk.ticks.add(bidx(x, y, z)); }
+    }
   }
 
   carveCaves(chunk, heights, infos) {

@@ -27,6 +27,9 @@ class Inventory {
       const s = this.armor[i];
       if (!s) continue;
       if (s.dur === undefined) s.dur = toolDur(s.id);
+      // unbreaking: armour often shrugs the wear off
+      const ub = enchLevel(s, 'unbreaking');
+      if (ub && Math.random() > 0.6 + 0.4 / (ub + 1)) continue;
       s.dur -= wear;
       if (s.dur <= 0) { broke.push(ITEMS[s.id].name); this.armor[i] = null; }
     }
@@ -38,21 +41,22 @@ class Inventory {
 
   get held() { return this.slots[this.selected]; }
 
-  makeStack(id, count, dur) {
+  makeStack(id, count, dur, ench) {
     const s = { id, count };
     const d = dur !== undefined ? dur : toolDur(id);
     if (d !== undefined) s.dur = d;
+    if (ench && Object.keys(ench).length) s.ench = Object.assign({}, ench);
     return s;
   }
 
-  // returns leftover count
-  add(id, count, dur) {
+  // returns leftover count; ench: enchantments of the item (never merged with a plain stack)
+  add(id, count, dur, ench) {
     const ms = maxStack(id);
     let left = count;
-    if (ms > 1) {
+    if (ms > 1 && !ench) {
       for (let i = 0; i < 36 && left > 0; i++) {
         const s = this.slots[i];
-        if (s && s.id === id && s.count < ms) {
+        if (s && s.id === id && s.count < ms && !s.ench) {
           const n = Math.min(ms - s.count, left);
           s.count += n; left -= n;
         }
@@ -61,13 +65,16 @@ class Inventory {
     for (let i = 0; i < 36 && left > 0; i++) {
       if (!this.slots[i]) {
         const n = Math.min(ms, left);
-        this.slots[i] = this.makeStack(id, n, dur);
+        this.slots[i] = this.makeStack(id, n, dur, ench);
         left -= n;
       }
     }
     if (left !== count) this.changed();
     return left;
   }
+
+  // add a whole stack (keeping its durability and enchantments); returns leftover count
+  addStack(s) { return this.add(s.id, s.count, s.dur, s.ench); }
 
   count(id) {
     let n = 0;
@@ -100,6 +107,9 @@ class Inventory {
   damageHeld() {
     const s = this.held;
     if (!s || s.dur === undefined) return false;
+    // unbreaking: a 1 in (level + 1) chance to wear at all
+    const ub = enchLevel(s, 'unbreaking');
+    if (ub && Math.random() >= 1 / (ub + 1)) return false;
     s.dur--;
     if (s.dur <= 0) { this.slots[this.selected] = null; this.changed(); return true; }
     this.changed();
@@ -122,17 +132,20 @@ class Inventory {
 // shaped: pattern rows ('.' = empty) + key char -> item id or [ids]; mirrored shapes also match
 // shapeless: list of ingredients in any position
 const CRAFT = [];
+// any kind of planks will do (oak, crimson, warped)
+let PLANKS_ANY = null;
 function shaped(id, n, pattern, key) { CRAFT.push({ out: [id, n], pattern, key, w: pattern[0].length, h: pattern.length }); }
 function shapeless(id, n, ings) { CRAFT.push({ out: [id, n], ings, w: Math.min(3, ings.length), h: Math.ceil(ings.length / 3) }); }
 
 function initRecipes() {
   CRAFT.length = 0;
+  PLANKS_ANY = [B.PLANKS, B.CRIMSON_PLANKS, B.WARPED_PLANKS];
   shapeless(B.PLANKS, 4, [B.LOG]);
-  shaped(I.STICK, 4, ['#', '#'], { '#': B.PLANKS });
-  shaped(B.CRAFTING_TABLE, 1, ['##', '##'], { '#': B.PLANKS });
+  shaped(I.STICK, 4, ['#', '#'], { '#': PLANKS_ANY });
+  shaped(B.CRAFTING_TABLE, 1, ['##', '##'], { '#': PLANKS_ANY });
   shaped(B.TORCH, 4, ['C', '#'], { C: I.COAL, '#': I.STICK });
   shaped(B.FURNACE, 1, ['###', '#.#', '###'], { '#': B.COBBLE });
-  const mats = [B.PLANKS, B.COBBLE, I.IRON_INGOT, I.DIAMOND];
+  const mats = [PLANKS_ANY, B.COBBLE, I.IRON_INGOT, I.DIAMOND];
   mats.forEach((m, k) => {
     shaped(I.WOOD_PICKAXE + k, 1, ['MMM', '.S.', '.S.'], { M: m, S: I.STICK });
     shaped(I.WOOD_AXE + k, 1, ['MM', 'MS', '.S'], { M: m, S: I.STICK });
@@ -140,19 +153,18 @@ function initRecipes() {
     shaped(I.WOOD_SWORD + k, 1, ['M', 'M', 'S'], { M: m, S: I.STICK });
   });
   shaped(I.BOW, 1, ['.#X', '#.X', '.#X'], { '#': I.STICK, X: I.STRING });
-  shaped(I.ARROW, 4, ['F', '#', 'X'], { F: I.FLINT, '#': I.STICK, X: I.STRING });
+  shaped(I.ARROW, 4, ['F', '#', 'X'], { F: I.FLINT, '#': I.STICK, X: I.FEATHER });
   shaped(I.SHEARS, 1, ['.#', '#.'], { '#': I.IRON_INGOT });
   shapeless(I.FLINT_AND_STEEL, 1, [I.IRON_INGOT, I.FLINT]);
-  shapeless(I.GUNPOWDER, 2, [I.COAL, I.FLINT, I.BONE_MEAL]);
   shaped(B.TNT, 1, ['GSG', 'SGS', 'GSG'], { G: I.GUNPOWDER, S: B.SAND });
   shaped(B.SANDSTONE, 1, ['##', '##'], { '#': B.SAND });
   shaped(B.STONE_BRICKS, 4, ['##', '##'], { '#': B.STONE });
   shaped(B.WOOL_WHITE, 1, ['##', '##'], { '#': I.STRING });
   shapeless(I.BONE_MEAL, 3, [I.BONE]);
-  shaped(I.BOWL, 4, ['#.#', '.#.'], { '#': B.PLANKS });
+  shaped(I.BOWL, 4, ['#.#', '.#.'], { '#': PLANKS_ANY });
   shapeless(I.MUSHROOM_STEW, 1, [B.MUSHROOM_RED, B.MUSHROOM_BROWN, I.BOWL]);
   shaped(I.GOLDEN_APPLE, 1, ['###', '#A#', '###'], { '#': I.GOLD_INGOT, A: I.APPLE });
-  for (const [blk, item] of [[B.IRON_BLOCK, I.IRON_INGOT], [B.GOLD_BLOCK, I.GOLD_INGOT], [B.DIAMOND_BLOCK, I.DIAMOND]]) {
+  for (const [blk, item] of [[B.IRON_BLOCK, I.IRON_INGOT], [B.GOLD_BLOCK, I.GOLD_INGOT], [B.DIAMOND_BLOCK, I.DIAMOND], [B.EMERALD_BLOCK, I.EMERALD], [B.LAPIS_BLOCK, I.LAPIS]]) {
     shaped(blk, 1, ['###', '###', '###'], { '#': item });
     shapeless(item, 9, [blk]);
   }
@@ -168,12 +180,34 @@ function initRecipes() {
   // farming and building
   mats.forEach((m, k) => shaped(I.WOOD_HOE + k, 1, ['MM', '.S', '.S'], { M: m, S: I.STICK }));
   shaped(I.BREAD, 1, ['WWW'], { W: I.WHEAT });
-  shaped(I.OAK_DOOR, 3, ['##', '##', '##'], { '#': B.PLANKS });
-  shaped(B.FENCE, 3, ['#S#', '#S#'], { '#': B.PLANKS, S: I.STICK });
-  shaped(B.OAK_STAIRS, 4, ['#..', '##.', '###'], { '#': B.PLANKS });
+  shaped(I.OAK_DOOR, 3, ['##', '##', '##'], { '#': PLANKS_ANY });
+  shaped(B.FENCE, 3, ['#S#', '#S#'], { '#': PLANKS_ANY, S: I.STICK });
+  shaped(B.OAK_STAIRS, 4, ['#..', '##.', '###'], { '#': PLANKS_ANY });
   shaped(B.COBBLE_STAIRS, 4, ['#..', '##.', '###'], { '#': B.COBBLE });
   shaped(B.STONE_SLAB, 6, ['###'], { '#': B.STONE });
-  shaped(B.BOOKSHELF, 1, ['###', 'LLL', '###'], { '#': B.PLANKS, L: I.LEATHER });
+  // storage, sleeping, enchanting, buckets and fishing
+  shaped(B.CHEST, 1, ['###', '#.#', '###'], { '#': PLANKS_ANY });
+  shaped(I.BED, 1, ['WWW', 'PPP'], { W: WOOL_COLORS.map(w => w.id), P: PLANKS_ANY });
+  shaped(I.PAPER, 3, ['SSS'], { S: B.SUGAR_CANE });
+  shapeless(I.BOOK, 1, [I.PAPER, I.PAPER, I.PAPER, I.LEATHER]);
+  shaped(B.BOOKSHELF, 1, ['###', 'BBB', '###'], { '#': PLANKS_ANY, B: I.BOOK });
+  shaped(B.ENCHANT_TABLE, 1, ['.B.', 'DOD', 'OOO'], { B: I.BOOK, D: I.DIAMOND, O: B.OBSIDIAN });
+  shaped(I.BUCKET, 1, ['I.I', '.I.'], { I: I.IRON_INGOT });
+  shaped(I.FISHING_ROD, 1, ['..#', '.#S', '#.S'], { '#': I.STICK, S: I.STRING });
+  // the Nether
+  shapeless(B.CRIMSON_PLANKS, 4, [B.CRIMSON_STEM]);
+  shapeless(B.WARPED_PLANKS, 4, [B.WARPED_STEM]);
+  shaped(B.NETHER_BRICKS, 1, ['##', '##'], { '#': I.NETHER_BRICK });
+  shaped(B.NETHER_FENCE, 6, ['#N#', '#N#'], { '#': B.NETHER_BRICKS, N: I.NETHER_BRICK });
+  shaped(B.NETHER_STAIRS, 4, ['#..', '##.', '###'], { '#': B.NETHER_BRICKS });
+  shaped(B.QUARTZ_BLOCK, 1, ['##', '##'], { '#': I.QUARTZ });
+  shaped(B.GLOWSTONE, 1, ['##', '##'], { '#': I.GLOWSTONE_DUST });
+  shaped(B.MAGMA, 1, ['##', '##'], { '#': I.MAGMA_CREAM });
+  shaped(B.WART_BLOCK, 1, ['###', '###', '###'], { '#': I.NETHER_WART });
+  shapeless(I.BLAZE_POWDER, 2, [I.BLAZE_ROD]);
+  shapeless(I.FIRE_CHARGE, 3, [I.BLAZE_POWDER, I.COAL, I.GUNPOWDER]);
+  shaped(I.GOLD_INGOT, 1, ['###', '###', '###'], { '#': I.GOLD_NUGGET });
+  shapeless(I.GOLD_NUGGET, 9, [I.GOLD_INGOT]);
 }
 
 const keyIds = v => (Array.isArray(v) ? v : [v]);
@@ -248,31 +282,40 @@ function recipeTimes(r, counts, size, limit) {
 
 // ===== Smelting =====
 const SMELT = [];
-const FUEL = {};   // id -> burn time in seconds (one item smelts in 10 s)
+const FUEL = {};          // id -> burn time in seconds (one item smelts in 10 s)
+const FUEL_LEAVES = {};   // fuel that leaves something behind (a lava bucket leaves the bucket)
+const SMELT_XP = {};      // experience for each item smelted, collected when the output is taken
 const SMELT_TIME = 10;
 function initSmelting() {
   SMELT.length = 0;
-  for (const [a, b] of [[B.SAND, B.GLASS], [B.COBBLE, B.STONE], [B.IRON_ORE, I.IRON_INGOT], [B.GOLD_ORE, I.GOLD_INGOT],
-    [B.CLAY, B.BRICKS], [B.LOG, I.COAL], [I.RAW_PORK, I.COOKED_PORK], [I.RAW_BEEF, I.STEAK], [I.RAW_MUTTON, I.COOKED_MUTTON],
-    [I.POTATO, I.BAKED_POTATO]]) SMELT.push({ in: a, out: b });
+  for (const [a, b, xp] of [[B.SAND, B.GLASS, 0.1], [B.COBBLE, B.STONE, 0.1], [B.IRON_ORE, I.IRON_INGOT, 0.7], [B.GOLD_ORE, I.GOLD_INGOT, 1],
+    [B.CLAY, B.BRICKS, 0.3], [B.LOG, I.COAL, 0.15], [I.RAW_PORK, I.COOKED_PORK, 0.35], [I.RAW_BEEF, I.STEAK, 0.35], [I.RAW_MUTTON, I.COOKED_MUTTON, 0.35],
+    [I.POTATO, I.BAKED_POTATO, 0.35], [I.RAW_CHICKEN, I.COOKED_CHICKEN, 0.35], [I.RAW_COD, I.COOKED_COD, 0.35], [I.RAW_SALMON, I.COOKED_SALMON, 0.35],
+    [B.NETHERRACK, I.NETHER_BRICK, 0.1], [B.QUARTZ_ORE, I.QUARTZ, 0.2], [B.NETHER_GOLD_ORE, I.GOLD_INGOT, 1]]) {
+    SMELT.push({ in: a, out: b });
+    SMELT_XP[b] = xp;
+  }
   Object.assign(FUEL, {
     [I.COAL]: 80, [B.LOG]: 15, [B.PLANKS]: 15, [B.CRAFTING_TABLE]: 15, [I.STICK]: 5, [I.BOW]: 15, [I.BOWL]: 5,
     [I.WOOD_PICKAXE]: 10, [I.WOOD_AXE]: 10, [I.WOOD_SHOVEL]: 10, [I.WOOD_SWORD]: 10, [I.WOOD_HOE]: 10,
-    [B.FENCE]: 15, [B.OAK_STAIRS]: 15, [B.BOOKSHELF]: 15, [I.OAK_DOOR]: 10,
+    [B.FENCE]: 15, [B.OAK_STAIRS]: 15, [B.BOOKSHELF]: 15, [I.OAK_DOOR]: 10, [B.CHEST]: 15, [I.FISHING_ROD]: 15,
+    [I.LAVA_BUCKET]: 1000, [I.BLAZE_ROD]: 120,
   });
+  FUEL_LEAVES[I.LAVA_BUCKET] = I.BUCKET;
   for (const w of WOOL_COLORS) FUEL[w.id] = 5;
 }
 function smeltResult(id) { const r = SMELT.find(r => r.in === id); return r ? r.out : null; }
 
-// furnace block entity: input / fuel / output slots, burn time and cook progress
-function newFurnace() { return { input: null, fuel: null, output: null, burn: 0, burnMax: 0, cook: 0 }; }
+// furnace block entity: input / fuel / output slots, burn time, cook progress, experience earned
+function newFurnace() { return { input: null, fuel: null, output: null, burn: 0, burnMax: 0, cook: 0, xp: 0 }; }
 function tickFurnace(f, dt) {
   const res = f.input ? smeltResult(f.input.id) : null;
   const can = res !== null && (!f.output || (f.output.id === res && f.output.count < maxStack(res)));
   if (f.burn <= 0 && can && f.fuel && FUEL[f.fuel.id]) {
     f.burn = f.burnMax = FUEL[f.fuel.id];
+    const left = FUEL_LEAVES[f.fuel.id];
     f.fuel.count--;
-    if (f.fuel.count <= 0) f.fuel = null;
+    if (f.fuel.count <= 0) f.fuel = left ? { id: left, count: 1 } : null;
   }
   if (f.burn > 0) {
     f.burn = Math.max(0, f.burn - dt);
@@ -281,6 +324,7 @@ function tickFurnace(f, dt) {
       if (f.cook >= SMELT_TIME) {
         f.cook = 0;
         if (f.output) f.output.count++; else f.output = { id: res, count: 1 };
+        f.xp = (f.xp || 0) + (SMELT_XP[res] || 0);
         f.input.count--;
         if (f.input.count <= 0) f.input = null;
         return true;

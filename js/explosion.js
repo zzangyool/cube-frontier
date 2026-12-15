@@ -82,7 +82,7 @@ class PrimedTNT {
       return false;
     }
     if (w.getChunk(Math.floor(this.pos.x) >> 4, Math.floor(this.pos.z) >> 4)) {
-      const inWater = w.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.3), Math.floor(this.pos.z)) === B.WATER;
+      const inWater = isWater(w.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.3), Math.floor(this.pos.z)));
       this.vel.y -= (inWater ? 6 : 16) * dt;
       if (inWater) this.vel.y = Math.max(this.vel.y, -2);
       const r = aabbMove(w, this.pos, 0.49, 0.98, this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);
@@ -122,7 +122,10 @@ function exposure(world, cx, cy, cz, x0, y0, z0, x1, y1, z1) {
   return seen / total;
 }
 
-function explode(game, x, y, z, power, source) {
+// opts.fire: sets fires around (a ghast's fireball, a bed in the Nether); opts.byPlayer: the player who sent it (a
+// fireball hit back at its ghast), credited with the kills
+function explode(game, x, y, z, power, source, opts) {
+  opts = opts || {};
   const w = game.world;
   // ---------- blocks ----------
   const hit = new Map();
@@ -154,7 +157,7 @@ function explode(game, x, y, z, power, source) {
     const l = d || 1;
     return { impact, nx: dx / l, ny: dy / l, nz: dz / l, dmg: Math.floor((impact * impact + impact) / 2 * 7 * R + 1) };
   };
-  const cause = source === 'tnt' ? 'TNT에 날아갔습니다' : '폭발에 휘말렸습니다';
+  const cause = { tnt: 'TNT에 날아갔습니다', creeper: 'X리퍼에게 폭파당했습니다', ghast: 'X스트의 화염구에 맞았습니다', bed: '침대가 폭발했습니다' }[source] || '폭발에 휘말렸습니다';
   // players: this one and LAN friends (their own game applies the push and the damage)
   for (const p of game.allPlayers()) {
     const local = p === game.player;
@@ -170,11 +173,11 @@ function explode(game, x, y, z, power, source) {
   }
   if (game.mobs) for (const m of game.mobs.mobs) {
     if (!m.alive) continue;
-    const hw = m.def.w / 2;
-    const r = impactOf(m.pos.x, m.pos.y + m.def.eye, m.pos.z, [m.pos.x - hw, m.pos.y, m.pos.z - hw, m.pos.x + hw, m.pos.y + m.def.h, m.pos.z + hw]);
+    const hw = m.bw / 2;
+    const r = impactOf(m.pos.x, m.pos.y + m.beye, m.pos.z, [m.pos.x - hw, m.pos.y, m.pos.z - hw, m.pos.x + hw, m.pos.y + m.bh, m.pos.z + hw]);
     if (!r || r.impact <= 0) continue;
     m.invuln = 0;
-    m.hurt(r.dmg, null, 0, false);
+    m.hurt(r.dmg, null, 0, opts.byPlayer || false);
     const k = r.impact * 16;
     m.vel.x += r.nx * k; m.vel.y += r.ny * k + r.impact * 4; m.vel.z += r.nz * k;
     m.onGround = false;
@@ -196,7 +199,7 @@ function explode(game, x, y, z, power, source) {
       game.entities.push(new PrimedTNT(game, bx + 0.5, by, bz + 0.5, 0.5 + Math.random()));
       continue;
     }
-    if (id === B.FURNACE || id === B.FURNACE_LIT) game.removeFurnace(bx, by, bz);
+    game.removeContainer(bx, by, bz, id);
     w.setBlock(bx, by, bz, B.AIR);
     removed.push([bx, by, bz]);
     // TNT drops every block (like the original's modern rules); other blasts drop 1 / power
@@ -208,6 +211,17 @@ function explode(game, x, y, z, power, source) {
     }
   }
   for (const [bx, by, bz] of removed) game.onBlockRemoved(bx, by, bz, game.mode === 'survival');
+  // an incendiary blast lights a third of the open cells around that have ground under them
+  if (opts.fire) {
+    const R2 = Math.ceil(power) + 1;
+    for (let dy = -R2; dy <= R2; dy++) for (let dz = -R2; dz <= R2; dz++) for (let dx = -R2; dx <= R2; dx++) {
+      if (dx * dx + dy * dy + dz * dz > R2 * R2 || Math.random() >= 1 / 3) continue;
+      const bx = Math.floor(x) + dx, by = Math.floor(y) + dy, bz = Math.floor(z) + dz;
+      if (w.getBlock(bx, by, bz) !== B.AIR) continue;
+      const below = w.getBlock(bx, by - 1, bz);
+      if (below > 0 && B_SOLID[below] && B_OPAQUE[below]) w.setBlock(bx, by, bz, below === B.SOUL_SAND || below === B.SOUL_SOIL ? B.SOUL_FIRE : B.FIRE);
+    }
+  }
   // merge drops into a few stacks so a big crater doesn't flood the world with item entities
   for (const [id, e] of drops) {
     let n = e.n;
@@ -233,7 +247,7 @@ function applyBlast(game, dmg, push, cause) {
     p.onGround = false;
   }
   p.invuln = 0;
-  if (dmg > 0) p.damage(dmg, cause);
+  if (dmg > 0) p.damage(dmg, cause, null, 0, { type: 'explosion' });
 }
 
 // sound, smoke, flash and screen shake (also played by LAN friends for the host's explosions)

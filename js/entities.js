@@ -9,7 +9,7 @@ function blockItemGeometry(id) {
   if (_itemGeoCache[id]) return _itemGeoCache[id];
   const r = B_RENDER[id];
   let g;
-  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL) {
     g = null; // rendered as flat icon
   } else {
     g = new THREE.BoxGeometry(1, 1, 1);
@@ -56,11 +56,13 @@ function makeItemMesh(id, atlasTex) {
   return m;
 }
 
+// the least light anything gets (more in the Nether, where the dark is never total)
+let WORLD_AMBIENT = 0.06;
 function lightBrightness(world, x, y, z, daylight) {
   const l = world.getLight(Math.floor(x), Math.floor(y), Math.floor(z));
   const sky = Math.pow(0.8, 15 - (l >> 4)) * daylight;
   const blk = (l & 15) ? Math.pow(0.8, 15 - (l & 15)) : 0;
-  return Math.max(0.06, sky, blk);
+  return Math.max(WORLD_AMBIENT, sky, blk);
 }
 
 class ItemEntity {
@@ -86,9 +88,14 @@ class ItemEntity {
     const p = this.pos, v = this.vel;
     // chunk not loaded (far away): freeze instead of colliding with "solid" unknown space
     if (!w.getChunk(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4)) return this.age < 300;
-    const inWater = w.getBlock(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) === B.WATER;
+    const inWater = isWater(w.getBlock(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)));
     v.y -= (inWater ? 4 : 20) * dt;
-    if (inWater) v.y = Math.max(v.y, -1.5);
+    if (inWater) {
+      v.y = Math.max(v.y, -1.5);
+      // items float along with flowing water
+      const fl = fluidFlow(w, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
+      if (fl) { v.x += (fl[0] * 2.2 - v.x) * Math.min(1, dt * 3); v.z += (fl[1] * 2.2 - v.z) * Math.min(1, dt * 3); }
+    }
     // simple axis collision with a point box
     const nx = p.x + v.x * dt;
     if (w.isSolid(Math.floor(nx), Math.floor(p.y), Math.floor(p.z))) v.x = 0; else p.x = nx;
@@ -116,7 +123,7 @@ class ItemEntity {
       if (g.net && g.net.isHost) for (const rp of g.net.remotes.values()) if (rp.canTake(this.stack.id)) consider(rp);
       if (who && best < 1.0) {
         if (who !== pl) { g.net.give(who, this.stack); return false; }
-        const left = g.inventory.add(this.stack.id, this.stack.count, this.stack.dur);
+        const left = g.inventory.addStack(this.stack);
         if (left < this.stack.count) Sound.pop();
         if (left <= 0) return false;
         this.stack.count = left;

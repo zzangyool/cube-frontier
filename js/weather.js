@@ -83,7 +83,9 @@ class Weather {
 
   // lightning somewhere around a random player
   strikeNear() {
-    const g = this.game, players = g.allPlayers(), p = players[Math.floor(Math.random() * players.length)].pos;
+    const g = this.game, players = g.allPlayers().filter(pl => !inNether(pl.pos.x));
+    if (!players.length) return;   // no weather in the Nether
+    const p = players[Math.floor(Math.random() * players.length)].pos;
     const a = Math.random() * Math.PI * 2, r = 8 + Math.random() * 56;
     const x = Math.floor(p.x + Math.cos(a) * r), z = Math.floor(p.z + Math.sin(a) * r);
     if (!g.world.getChunk(x >> 4, z >> 4)) return;
@@ -202,7 +204,7 @@ class Weather {
       const c = this.columnTop(Math.floor(cam.x), Math.floor(cam.z));
       this.exposure = c.y >= 0 && c.y <= cam.y + 0.5 ? 1 : 0.35;
       const snowy = c.snow;
-      Sound.rain(g.state === 'title' || underwater || snowy ? 0 : this.rain * this.exposure, this.exposure < 1);
+      Sound.rain(g.state === 'title' || underwater || snowy || inNether(cam.x) ? 0 : this.rain * this.exposure, this.exposure < 1);
     }
   }
 

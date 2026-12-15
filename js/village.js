@@ -281,7 +281,7 @@ class VillageGen {
       b[i] = id;
       if (id) {
         if (y > maxY) maxY = y;
-        if (BLOCKS[id].crop) chunk.crops.add(i);
+        if (BLOCKS[id].tick) chunk.ticks.add(i);
       }
     };
     const mine = (x, z) => x >= cx0 && x < cx0 + 16 && z >= cz0 && z < cz0 + 16;
@@ -347,6 +347,8 @@ class VillageGen {
         }
       },
       stairs: (lx, ly, lz, lf, base) => S.set(lx, ly, lz, base + ((lf + o) & 3)),
+      // a bed from (lx, lz) towards the back of the building (local +z)
+      bed(lx, lz) { S.stairs(lx, 1, lz, 2, B.BED); S.stairs(lx, 1, lz + 1, 2, B.BED + 4); },
       door(lx, ly, lz, lf) { const f = (lf + o) & 3; S.set(lx, ly, lz, doorId(f, false, false)); S.set(lx, ly + 1, lz, doorId(f, false, true)); },
       torch: (lx, ly, lz, lf) => S.set(lx, ly, lz, B.WALL_TORCH + ((lf + o) & 3)),
       // gable roof along x: rows of stairs rising from the front and the back to a ridge
@@ -384,6 +386,7 @@ class VillageGen {
         S.fill(0, 4, 0, 4, 4, 4, B.PLANKS);
         if (p.var1 < 0.5) S.walls(0, 0, 4, 4, 5, 5, B.FENCE);   // roof terrace with a railing
         if (p.var2 < 0.6) S.set(1, 1, 3, B.CRAFTING_TABLE);
+        S.bed(3, 2);
         S.torch(2, 3, 3, 2); S.torch(2, 3, -1, 2);
         break;
       case 'hut':
@@ -393,6 +396,7 @@ class VillageGen {
         S.set(0, 2, 2, B.GLASS); S.set(4, 2, 2, B.GLASS);
         S.door(2, 1, 0, 0);
         S.gable(5, 5, 3, B.OAK_STAIRS);
+        S.bed(1, 2);
         S.torch(2, 2, 3, 2); S.torch(1, 2, -1, 2);
         break;
       case 'bighouse':
@@ -403,6 +407,7 @@ class VillageGen {
         S.gable(9, 7, 4, B.OAK_STAIRS);
         S.set(1, 1, 5, B.CRAFTING_TABLE); S.set(7, 1, 5, B.FURNACE);
         if (p.var1 < 0.5) S.set(1, 1, 1, B.BOOKSHELF);
+        S.bed(3, 4); S.bed(5, 4);
         S.torch(4, 3, 5, 2); S.torch(4, 3, -1, 2);
         break;
       case 'library':
@@ -434,6 +439,7 @@ class VillageGen {
         S.door(2, 1, 0, 0);
         S.set(0, 2, 3, B.GLASS); S.set(2, 2, 5, B.GLASS);
         S.set(1, 1, 4, B.CRAFTING_TABLE); S.set(3, 1, 4, B.FURNACE);
+        S.stairs(3, 1, 1, 3, B.CHEST);   // the blacksmith's chest, its front facing into the room
         for (const [x, z] of [[9, 0], [9, 5]]) S.fill(x, 1, z, x, 3, z, B.FENCE);
         S.set(8, 0, 2, B.LAVA); S.set(8, 0, 3, B.LAVA);
         for (const [x, z] of [[7, 2], [7, 3], [8, 1], [8, 4], [9, 2], [9, 3]]) S.set(x, 1, z, B.STONE_SLAB);

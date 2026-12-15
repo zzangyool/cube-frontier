@@ -6,6 +6,7 @@ const escapeHtml = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;',
 
 class UI {
   constructor(game) {
+    this.chatHist = [];
     this.g = game;
     this.screens = ['screen-title', 'screen-new', 'screen-load', 'screen-controls', 'screen-loading', 'screen-pause', 'screen-settings', 'screen-inventory', 'screen-death', 'screen-join', 'screen-lan'];
     this.lanMode = 'survival';
@@ -24,6 +25,7 @@ class UI {
       food: { full: hudIcon('food', 'full'), half: hudIcon('food', 'half'), empty: hudIcon('food', 'empty') },
       bubble: hudIcon('bubble', 'full'),
       heartPoison: { full: hudIcon('heart', 'full', 'Poison'), half: hudIcon('heart', 'half', 'Poison'), empty: hudIcon('heart', 'empty', 'Poison') },
+      heartWither: { full: hudIcon('heart', 'full', 'Wither'), half: hudIcon('heart', 'half', 'Wither'), empty: hudIcon('heart', 'empty', 'Wither') },
       foodHunger: { full: hudIcon('food', 'full', 'Hunger'), half: hudIcon('food', 'half', 'Hunger'), empty: hudIcon('food', 'empty', 'Hunger') },
       armor: { full: hudIcon('armor', 'full'), half: hudIcon('armor', 'half'), empty: hudIcon('armor', 'empty') },
     };
@@ -234,7 +236,24 @@ class UI {
     }));
     const input = $('chat-input');
     input.addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); const v = input.value; input.value = ''; this.g.closeChat(v); }
+      if (e.key === 'Enter') {
+        e.preventDefault(); const v = input.value; input.value = '';
+        if (v.trim() && this.chatHist[this.chatHist.length - 1] !== v) { this.chatHist.push(v); if (this.chatHist.length > 100) this.chatHist.shift(); }
+        this.g.closeChat(v);
+      }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        // like a command prompt: Up walks back through what was typed before, Down forward again
+        e.preventDefault();
+        const H = this.chatHist;
+        if (this.histI === undefined || this.histI > H.length) this.histI = H.length;
+        if (this.histI === H.length) this.histDraft = input.value;
+        const ni = this.histI + (e.key === 'ArrowUp' ? -1 : 1);
+        if (ni < 0 || ni > H.length) return;
+        this.histI = ni;
+        input.value = ni === H.length ? this.histDraft : H[ni];
+        input.setSelectionRange(input.value.length, input.value.length);
+        this.tab = null; this.updateSuggest();
+      }
       else if (e.key === 'Escape') { e.preventDefault(); input.value = ''; this.g.closeChat(''); }
       else if (e.key === 'Tab') { e.preventDefault(); this.completeCommand(e.shiftKey); }
       e.stopPropagation();
@@ -392,12 +411,14 @@ class UI {
     while (box.children.length > 12) box.removeChild(box.firstChild);
   }
   clearChat() { $('chat').innerHTML = ''; this.showChatInput(false); }
+  chatText() { return $('chat-input').value; }
   showChatInput(on, prefix) {
     const input = $('chat-input');
     input.classList.toggle('hidden', !on);
     $('chat').classList.toggle('open', on);
     this.tab = null;
     if (on) {
+      this.histI = this.chatHist.length; this.histDraft = '';
       // focus at once (the opening key's default is prevented), so fast typing right after "/" isn't lost
       input.value = prefix || '';
       input.focus();
@@ -442,10 +463,12 @@ class UI {
       const c = ctx.cmd;
       const usage = '/' + escapeHtml(c.name) + c.args.map((a, i) => ' ' + (i === ctx.arg ? `<b>${escapeHtml(a)}</b>` : escapeHtml(a))).join('');
       h += row(usage, ctx.arg >= c.args.length ? '입력 끝 · Enter로 실행' : c.desc);
-      for (const o of ctx.choices) {
-        const hint = COMMAND_HINTS[o] || (MOB_DEFS[o] ? MOB_DEFS[o].name : '');
+      const MAXC = 12, at = Math.max(0, ctx.choices.indexOf(sel)), from = at >= MAXC ? at - MAXC + 1 : 0;   // long lists scroll with the selection
+      for (const o of ctx.choices.slice(from, from + MAXC)) {
+        const hint = COMMAND_HINTS[o] || (MOB_DEFS[o] ? MOB_DEFS[o].name : ENCH[o] ? ENCH[o].name : codeName(o));
         h += row(escapeHtml(o), hint, sel === o);
       }
+      if (ctx.choices.length > MAXC) h += row('…', `후보 ${ctx.choices.length}개 · 더 입력해 좁히기`);
     }
     h += '<div class="sg-help">Tab: 자동완성 (계속 누르면 다음 후보, Shift+Tab: 이전) · Enter: 실행 · ESC: 닫기</div>';
     box.innerHTML = h;
@@ -500,6 +523,8 @@ class UI {
   slotHTML(s) {
     if (!s) return '';
     let h = `<img class="slot-icon" src="${ICON_URL[s.id]}">`;
+    // enchanted items shimmer
+    if (s.ench) h += `<div class="glint" style="-webkit-mask-image:url(${ICON_URL[s.id]});mask-image:url(${ICON_URL[s.id]})"></div>`;
     if (s.count > 1) h += `<span class="slot-count">${s.count}</span>`;
     const full = toolDur(s.id);
     if (full && s.dur !== undefined && s.dur < full) {
@@ -532,6 +557,33 @@ class UI {
     $('water-overlay').style.background = inLava ? 'rgba(220,70,10,0.7)' : 'rgba(20,60,160,0.35)';
     if (inLava) $('water-overlay').style.opacity = 1;
     $('hurt-overlay').style.opacity = p.hurtTime > 0 ? Math.min(1, p.hurtTime * 2.5) : 0;
+    $('fire-overlay').style.opacity = p.fire > 0 && g.mode === 'survival' ? 0.75 : 0;
+    // a nether portal pulling the player in; the land on the other side loading
+    $('portal-overlay').style.opacity = p.portalT > 0 ? Math.min(0.85, 0.15 + p.portalT / (g.mode === 'creative' ? 0.4 : 4) * 0.7) : 0;
+    const tr = $('travel-overlay'), tw = g.travelWait > 0.3 && g.state !== 'dead';
+    if (tw !== this._travelShown) { this._travelShown = tw; tr.classList.toggle('hidden', !tw); }
+    if (tw) {
+      const t = g.travelTo && performance.now() - g.travelTo.t < 20000 ? g.travelTo.kind : null;
+      const msg = t === 'nether' ? 'X더로 들어가는 중...' : t === 'overworld' ? '오버월드로 돌아가는 중...' : '지형을 불러오는 중...';
+      if (tr._msg !== msg) { tr._msg = msg; tr.firstChild.textContent = msg; }
+    }
+    // falling asleep: the screen fades to dark
+    const sl = $('sleep-overlay');
+    if (p.sleep) {
+      sl.style.opacity = Math.min(0.92, p.sleep.t / 2.5 * 0.92);
+      const net = g.net, others = net ? (net.isHost ? [...net.remotes.values()].filter(r => r.ready && r.mode !== 'spectator') : null) : [];
+      const msg = !g.canSleep ? '' : others === null ? '모든 플레이어가 잠들면 아침이 됩니다' : others.length ? `잠든 플레이어 ${1 + others.filter(r => r.sleeping).length} / ${1 + others.length}` : '';
+      if (sl._msg !== msg) { sl._msg = msg; sl.firstChild.textContent = msg; }
+    } else sl.style.opacity = 0;
+    // experience bar and level
+    const showXp = g.mode === 'survival';
+    const xk = showXp ? `${p.xpLevel}|${Math.round(p.xpProgress * 182)}` : '-';
+    if (xk !== this._xpKey) {
+      this._xpKey = xk;
+      $('xp-row').style.visibility = showXp ? 'visible' : 'hidden';
+      $('xp-fill').style.width = (clamp(p.xpProgress, 0, 1) * 100) + '%';
+      $('xp-level').textContent = p.xpLevel > 0 ? p.xpLevel : '';
+    }
     // attack cooldown indicator under the crosshair
     const prog = g.attackProgress(), ai = $('attack-ind');
     const showAtk = prog < 1 && g.state === 'playing';
@@ -540,9 +592,9 @@ class UI {
 
     const creative = g.mode !== 'survival';
     const showAir = !creative && (p.headInWater || p.air < 15);
-    const poisoned = p.effects.poison > 0, hungry = p.effects.hunger > 0;
+    const poisoned = p.effects.poison > 0, hungry = p.effects.hunger > 0, withered = p.effects.wither > 0;
     const hp = Math.ceil(p.health), armor = g.inventory.armorPoints();
-    const key = creative ? 'c' : `${hp}|${p.hunger}|${showAir ? Math.ceil(p.air / 1.5) : -1}|${poisoned}|${hungry}|${armor}`;
+    const key = creative ? 'c' : `${hp}|${p.hunger}|${showAir ? Math.ceil(p.air / 1.5) : -1}|${poisoned}|${hungry}|${armor}|${withered}`;
     if (key !== this.lastStatus) {
       this.lastStatus = key;
       $('status-row').style.visibility = creative ? 'hidden' : 'visible';
@@ -551,11 +603,11 @@ class UI {
           let h = '';
           for (let i = 0; i < 10; i++) {
             const st = val >= (i + 1) * 2 ? 'full' : val === i * 2 + 1 ? 'half' : 'empty';
-            h += `<img class="pix${val <= 4 && (set === this.icons.heart || set === this.icons.heartPoison) ? ' shake' : ''}" src="${set[st]}">`;
+            h += `<img class="pix${val <= 4 && (set === this.icons.heart || set === this.icons.heartPoison || set === this.icons.heartWither) ? ' shake' : ''}" src="${set[st]}">`;
           }
           return h;
         };
-        $('hearts').innerHTML = row(hp, poisoned ? this.icons.heartPoison : this.icons.heart);
+        $('hearts').innerHTML = row(hp, withered ? this.icons.heartWither : poisoned ? this.icons.heartPoison : this.icons.heart);
         $('armor-bar').innerHTML = armor > 0 ? row(armor, this.icons.armor) : '';
         $('hunger').innerHTML = row(p.hunger, hungry ? this.icons.foodHunger : this.icons.food);
         let bh = '';
@@ -578,10 +630,13 @@ class UI {
         for (const c of w.chunks.values()) if (c.meshed) meshed++;
         const hrs = Math.floor(((g.time * 24) + 6) % 24), mins = Math.floor((g.time * 24 * 60) % 60);
         const t = g.target;
+        const nether = inNether(pos.x), sx = shownX(pos.x), sbx = Math.floor(sx);
+        const other = nether ? `오버월드 기준 ${Math.floor(sx * 8)} ${Math.floor(pos.z * 8)}` : `X더 기준 ${Math.floor(pos.x / 8)} ${Math.floor(pos.z / 8)}`;
         $('debug').textContent =
           `Cube Frontier  ${g.fps} fps\n` +
-          `XYZ: ${pos.x.toFixed(2)} / ${pos.y.toFixed(2)} / ${pos.z.toFixed(2)}\n` +
-          `블록: ${bx} ${by} ${bz}  청크: ${bx >> 4} ${bz >> 4}\n` +
+          `차원: ${nether ? 'X더' : '오버월드'}  (${other})\n` +
+          `XYZ: ${sx.toFixed(2)} / ${pos.y.toFixed(2)} / ${pos.z.toFixed(2)}\n` +
+          `블록: ${sbx} ${by} ${bz}  청크: ${sbx >> 4} ${bz >> 4}\n` +
           `방향: ${facing}\n` +
           `바이옴: ${w.biomeName(bx, bz)}\n` +
           `빛: 하늘 ${l >> 4}, 블록 ${l & 15}\n` +
@@ -589,7 +644,7 @@ class UI {
           `청크: ${w.chunks.size} 로드, ${meshed} 메쉬\n` +
           `엔티티: ${g.entities.length}  몹: 동물 ${g.mobs.count(false)}, 몬스터 ${g.mobs.count(true)}  난이도: ${DIFF_NAMES[g.mobs.difficulty]}\n` +
           `시드: ${g.worldData.seed}${g.net ? (g.net.isHost ? `  멀티 방장 (친구 ${g.net.remotes.size}명)` : '  멀티 참가') : ''}\n` +
-          (t ? `대상: ${BLOCKS[t.id].name} (${t.x}, ${t.y}, ${t.z})` : '대상: 없음');
+          (t ? `대상: ${BLOCKS[t.id].name} (${shownX(t.x)}, ${t.y}, ${t.z})` : '대상: 없음');
       }
     }
   }
@@ -614,7 +669,10 @@ class UI {
       const slot = e.target.closest('[data-slot]');
       const cr = e.target.closest('[data-cid]');
       const bk = e.target.closest('[data-book]');
-      if (slot) { e.preventDefault(); this.onSlotClick(slot.dataset.slot, e.button, e.shiftKey); }
+      const eo = e.target.closest('[data-eopt]'), tr = e.target.closest('[data-trade]');
+      if (eo) { e.preventDefault(); this.onEnchantClick(+eo.dataset.eopt); }
+      else if (tr) { e.preventDefault(); this.g.doTrade(+tr.dataset.trade, e.shiftKey ? 64 : 1); }
+      else if (slot) { e.preventDefault(); this.onSlotClick(slot.dataset.slot, e.button, e.shiftKey); }
       else if (cr) { e.preventDefault(); this.onCreativeClick(+cr.dataset.cid, e.button, e.shiftKey); }
       else if (bk) { e.preventDefault(); this.onBookClick(+bk.dataset.book, e.shiftKey); }
       else if (e.target.closest('#book-btn')) { e.preventDefault(); Sound.click(); this.bookOpen = !this.bookOpen; this.renderBook(); }
@@ -632,14 +690,25 @@ class UI {
   }
 
   showTooltip(e) {
-    const el = e.target.closest('[data-slot],[data-cid],[data-book]');
+    const el = e.target.closest('[data-slot],[data-cid],[data-book],[data-tstack],[data-eopt]');
     const tt = $('tooltip');
     if (!el) { tt.classList.add('hidden'); return; }
-    let id = null, extra = '';
-    if (el.dataset.slot !== undefined) {
+    let id = null, extra = '', stack = null;
+    if (el.dataset.eopt !== undefined) {
+      // an enchanting table offer: what it costs and a hint of what it gives
+      const o = this.enchOffers && this.enchOffers[+el.dataset.eopt];
+      if (!o) { tt.classList.add('hidden'); return; }
+      const k = Object.keys(o.ench)[0], lv = this.g.player.xpLevel, lap = this.ench.lapis ? this.ench.lapis.count : 0, cr = this.g.mode === 'creative';
+      tt.innerHTML = `${escapeHtml(enchText(k, o.ench[k]))} . . . ?<div class="tt-sub">레벨 ${o.cost} 이상 필요 (${o.lapis}레벨 사용) · 청금석 ${o.lapis}개</div>` +
+        (!cr && lv < o.cost ? `<div class="tt-bad">레벨이 부족합니다 (지금 ${lv})</div>` : '') + (!cr && lap < o.lapis ? '<div class="tt-bad">청금석이 부족합니다</div>' : '');
+      tt.classList.remove('hidden');
+      return;
+    }
+    if (el.dataset.tstack !== undefined) { stack = this.tradeStacks && this.tradeStacks[+el.dataset.tstack]; if (stack) id = stack.id; }
+    else if (el.dataset.slot !== undefined) {
       const ref = el.dataset.slot;
       const s = ref === 'o' ? this.craftResultStack() : this.slotGet(ref);
-      if (s) { id = s.id; if (s.dur !== undefined && toolDur(s.id)) extra = `내구도 ${s.dur} / ${toolDur(s.id)}`; }
+      if (s) { id = s.id; stack = s; if (s.dur !== undefined && toolDur(s.id)) extra = `내구도 ${s.dur} / ${toolDur(s.id)}`; }
       else if (this.ghost && el.dataset.ghost) { id = +el.dataset.ghost; extra = '재료가 부족합니다'; }
       else if (ref[0] === 'a') {
         tt.innerHTML = `${ARMOR_SLOT_NAMES[+ref.slice(1)]} 갑옷 칸<div class="tt-sub">갑옷을 여기에 놓거나, 들고 우클릭해서 입습니다</div>`;
@@ -664,7 +733,7 @@ class UI {
       if (def.tool && def.tool.type === 'sword') extra = `공격력 ${def.tool.attack}`;
       else if (def.tool && def.tool.type === 'bow') extra = '우클릭을 눌러 당기고 떼서 발사 (화살 필요)';
       else if (def.tool && def.tool.type === 'shears') extra = '양에게 우클릭: 양털 깎기';
-      else if (def.tool && def.tool.type === 'igniter') extra = 'TNT에 우클릭: 점화';
+      else if (def.tool && def.tool.type === 'igniter') extra = '우클릭: 불 붙이기 · TNT 점화 · 흑요석 틀 안에서: X더 차원문 열기';
       else if (def.tool && def.tool.attack && !extra) extra = `채굴 속도 x${def.tool.speed} · 공격력 ${def.tool.attack}`;
       if (id === I.BONE_MEAL) extra = '잔디 블록에 우클릭: 풀과 꽃이 자람 · 작물에 우클릭: 빨리 자람';
       if (id === B.TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발';
@@ -673,23 +742,56 @@ class UI {
       if (def.tool && def.tool.type === 'hoe') extra = '잔디·흙에 우클릭: 경작지 만들기';
       if (def.plant) extra = (def.food ? `허기 +${def.food.hunger} · ` : '') + '경작지에 우클릭: 심기';
       if (id === I.OAK_DOOR) extra = '설치 후 우클릭으로 열고 닫기';
-      if (id === B.OAK_STAIRS || id === B.COBBLE_STAIRS) extra = '바라보는 방향으로 올라가게 놓입니다';
+      if (id === I.BED) extra = '우클릭: 밤에 잠자기 (모두 자면 아침) · 리스폰 지점 설정';
+      if (id === B.CHEST) extra = '아이템 27칸 보관';
+      if (id === B.ENCHANT_TABLE) extra = '경험치 레벨과 청금석으로 마법 부여 · 주변 책장이 많을수록 강해짐';
+      if (id === I.BUCKET) extra = '물·용암 원천에 우클릭: 담기 · 소에게 우클릭: 우유';
+      if (id === I.WATER_BUCKET || id === I.LAVA_BUCKET) extra = '우클릭: 붓기';
+      if (id === I.MILK_BUCKET) extra = '마시면 모든 효과가 사라짐';
+      if (id === I.FISHING_ROD) extra = '우클릭: 던지기 · 찌가 잠기면 우클릭으로 낚기';
+      if (id === I.EGG) extra = '우클릭: 던지기 (가끔 병아리가 나옴)';
+      if (id === I.EXP_BOTTLE) extra = '우클릭: 던지면 경험치가 나옴';
+      if (id === I.ENCHANTED_BOOK) extra = '제작 칸에 아이템과 함께 놓으면 마법이 옮겨짐';
+      if (id === I.BONE) extra = '늑대에게 우클릭: 길들이기 · 제작: 뼛가루';
+      if (id === B.SUGAR_CANE) extra = '물가의 모래·흙·잔디에 심기 · 종이 재료';
+      if (id === I.LAPIS) extra = '마법 부여에 사용';
+      if (id === I.EMERALD) extra = '주민과 거래할 때 쓰는 화폐';
+      if (id === B.OAK_STAIRS || id === B.COBBLE_STAIRS || id === B.NETHER_STAIRS) extra = '바라보는 방향으로 올라가게 놓입니다';
+      if (id === B.OBSIDIAN) extra = '가로 4 × 세로 5로 틀을 세우고 안쪽에 불을 붙이면 X더 차원문이 열림';
+      if (id === I.FIRE_CHARGE) extra = '우클릭: 불 붙이기 (한 번 쓰면 사라짐) · 차원문 열기';
+      if (id === I.NETHER_WART) extra = 'X혼 모래에 심기 · 성직자가 사들임';
+      if (id === I.GOLD_INGOT) extra = 'X글린에게 우클릭: 물물교환';
+      if (id === I.BLAZE_ROD) extra = '제작: X레이즈 가루';
+      if (id === I.BLAZE_POWDER) extra = '제작: 화염구 (석탄·화약과 함께)';
+      if (id === I.GHAST_TEAR) extra = 'X스트가 흘린 눈물 · 귀한 전리품';
+      if (id === I.MAGMA_CREAM) extra = '제작: X그마 블록';
+      if (id === I.GOLD_NUGGET) extra = '9개로 금 주괴 제작';
+      if (id === B.SOUL_SAND) extra = '위를 걸으면 느려짐 · X더 사마귀를 심는 곳';
+      if (id === B.MAGMA) extra = '위에 서 있으면 화상을 입음';
+      if (id === B.CRIMSON_FUNGUS || id === B.WARPED_FUNGUS) extra = '같은 색 나일리움 위에서 뼛가루를 주면 거대한 균으로 자람';
+      if (id === B.GLOWSTONE) extra = '가장 밝은 빛을 냄';
       if (def.food && def.food.effect === 'poison') extra += ' · 독';
       if (def.food && def.food.effect === 'hunger') extra += ' · 80% 확률로 허기 효과';
       if (FUEL[id] && !extra) extra = `연료: 아이템 ${FUEL[id] / SMELT_TIME}개 제련`;
     }
-    tt.innerHTML = `${escapeHtml(def.name)}${extra ? `<div class="tt-sub">${escapeHtml(extra)}</div>` : ''}`;
+    const ench = stack && stack.ench ? enchLines(stack).map(t => `<div class="tt-ench">${escapeHtml(t)}</div>`).join('') : '';
+    tt.innerHTML = `<span class="${stack && stack.ench ? 'tt-aqua' : ''}">${escapeHtml(def.name)}</span>${ench}${extra ? `<div class="tt-sub">${escapeHtml(extra)}</div>` : ''}`;
     tt.classList.remove('hidden');
   }
 
-  // kind: null (own inventory) | 'table' | 'furnace'
-  openInventory(kind, furnace) {
+  // kind: null (own inventory) | 'table' | 'furnace' | 'chest' | 'enchant' | 'trade'
+  // data: the furnace / chest, the enchanting table ({ pos, shelves }) or the villager ({ mob, data, nid, remote })
+  openInventory(kind, data, pos) {
     const g = this.g, creative = g.mode === 'creative';
     this.cursor = null; this.ghost = null;
-    this.kind = kind === 'table' ? 'table' : kind === 'furnace' ? 'furnace' : (creative ? 'creative' : 'player');
+    this.kind = ['table', 'furnace', 'chest', 'enchant', 'trade'].includes(kind) ? kind : (creative ? 'creative' : 'player');
     this.size = this.kind === 'table' ? 3 : this.kind === 'player' ? 2 : 0;
     this.grid = this.size ? new Array(this.size * this.size).fill(null) : null;
-    this.furnace = this.kind === 'furnace' ? furnace : null;
+    this.furnace = this.kind === 'furnace' ? data : null;
+    this.chest = this.kind === 'chest' ? data : null;
+    this.chestPos = this.kind === 'chest' ? pos : null;
+    this.ench = this.kind === 'enchant' ? { item: null, lapis: null, pos: data.pos, shelves: data.shelves } : null;
+    this.trade = this.kind === 'trade' ? data : null;
     $('creative-panel').classList.toggle('hidden', this.kind !== 'creative');
     $('creative-search').value = '';
     $('book-search').value = '';
@@ -705,13 +807,23 @@ class UI {
   closeInventory() {
     const g = this.g, inv = g.inventory;
     const giveBack = s => {
-      const left = inv.add(s.id, s.count, s.dur);
+      const left = inv.addStack(s);
       if (left > 0) g.throwItem(Object.assign({}, s, { count: left }));
     };
     if (this.grid) for (const s of this.grid) if (s) giveBack(s);
+    if (this.ench) for (const s of [this.ench.item, this.ench.lapis]) if (s) giveBack(s);
     if (this.cursor) giveBack(this.cursor);
-    if (this.furnace && g.net && g.net.isClient) g.net.closeFurnace(this.furnace);   // hand the furnace back to the host
-    this.grid = null; this.cursor = null; this.furnace = null; this.ghost = null; this.kind = null;
+    // hand a furnace or chest back to the host; let the villager go back to its business
+    if (this.furnace && g.net && g.net.isClient) g.net.closeContainer(this.furnace);
+    if (this.chest) {
+      if (g.net && g.net.isClient) g.net.closeContainer(this.chest);
+      if (this.chestPos) Sound.chest(false, this.chestPos.x + 0.5, this.chestPos.y + 0.5, this.chestPos.z + 0.5);
+    }
+    if (this.trade) {
+      if (this.trade.remote) { if (g.net) g.net.send({ t: 'vclose', id: this.trade.nid }); }
+      else if (this.trade.mob) this.trade.mob.busyT = 0;
+    }
+    this.grid = null; this.cursor = null; this.furnace = null; this.chest = null; this.ench = null; this.trade = null; this.ghost = null; this.kind = null;
     this.renderCursor();
     $('tooltip').classList.add('hidden');
   }
@@ -730,16 +842,33 @@ class UI {
         <div class="craft-row furnace">${book}<div class="fur-col"><div class="slot" data-slot="fi"></div>
         <div class="flame"><div id="fur-flame"></div></div><div class="slot" data-slot="ff"></div></div>
         <div class="craft-arrow"><div id="fur-arrow"></div></div><div class="slot out" data-slot="fo"></div></div>`;
+    } else if (this.kind === 'chest') {
+      let cells = '';
+      for (let i = 0; i < 27; i++) cells += `<div class="slot" data-slot="k${i}"></div>`;
+      box.innerHTML = `<div class="inv-title">상자</div><div class="slot-grid">${cells}</div>`;
+    } else if (this.kind === 'enchant') {
+      box.innerHTML = `<div class="inv-title">마법 부여</div>
+        <div class="ench-row"><div class="ench-slots"><div class="slot" data-slot="ei"></div><div class="slot lapis-slot" data-slot="el"></div></div>
+        <div class="ench-opts">${[0, 1, 2].map(i => `<div class="ench-opt" data-eopt="${i}"></div>`).join('')}</div></div>
+        <div class="ench-info" id="ench-info"></div>`;
+    } else if (this.kind === 'trade') {
+      box.innerHTML = `<div class="inv-title" id="trade-title"></div><div class="vxp"><div id="trade-xp"></div></div>
+        <div class="trade-list" id="trade-list"></div>
+        <div class="inv-help">클릭: 한 번 거래 · Shift+클릭: 가능한 만큼 거래 · 거래할수록 주민의 레벨이 올라 새 거래가 열립니다</div>`;
     } else box.innerHTML = '';
     box.classList.toggle('hidden', !box.innerHTML);
   }
 
-  // ---- slot access by reference: i0..i35 inventory, a0..a3 armour, c0..c8 grid, o craft output, fi/ff/fo furnace ----
+  // ---- slot access by reference: i0..i35 inventory, a0..a3 armour, c0..c8 grid, o craft output, fi/ff/fo furnace,
+  // k0..k26 chest, ei/el enchanting table (item, lapis) ----
   slotGet(ref) {
     const t = ref[0];
     if (t === 'i') return this.g.inventory.slots[+ref.slice(1)];
     if (t === 'a') return this.g.inventory.armor[+ref.slice(1)];
     if (t === 'c') return this.grid ? this.grid[+ref.slice(1)] : null;
+    if (t === 'k') return this.chest ? this.chest.slots[+ref.slice(1)] : null;
+    if (ref === 'ei') return this.ench ? this.ench.item : null;
+    if (ref === 'el') return this.ench ? this.ench.lapis : null;
     const f = this.furnace;
     if (!f) return null;
     return ref === 'fi' ? f.input : ref === 'ff' ? f.fuel : ref === 'fo' ? f.output : null;
@@ -750,6 +879,9 @@ class UI {
     if (t === 'i') this.g.inventory.slots[+ref.slice(1)] = s;
     else if (t === 'a') this.g.inventory.armor[+ref.slice(1)] = s;
     else if (t === 'c') this.grid[+ref.slice(1)] = s;
+    else if (t === 'k') this.chest.slots[+ref.slice(1)] = s;
+    else if (ref === 'ei') this.ench.item = s;
+    else if (ref === 'el') this.ench.lapis = s;
     else if (ref === 'fi') this.furnace.input = s;
     else if (ref === 'ff') this.furnace.fuel = s;
     else if (ref === 'fo') this.furnace.output = s;
@@ -757,11 +889,25 @@ class UI {
   accepts(ref, s) {
     if (!s) return true;
     if (ref[0] === 'a') { const a = ITEMS[s.id].armor; return !!a && a.slot === +ref.slice(1) && s.count === 1; }
+    if (ref === 'el') return s.id === I.LAPIS;
+    if (ref === 'ei') return !s.ench && enchantability(s.id) > 0;
     return ref !== 'ff' || !!FUEL[s.id];
+  }
+
+  // an enchanted book and an item in the grid: the item with the book's enchantments (the original's anvil)
+  specialCraft() {
+    if (!this.grid) return null;
+    const used = this.grid.filter(Boolean);
+    if (used.length !== 2) return null;
+    const book = used.find(s => s.id === I.ENCHANTED_BOOK && s.ench), other = used.find(s => s !== book);
+    const out = book && other ? applyBook(other, book) : null;
+    return out ? { out } : null;
   }
 
   craftResultStack() {
     if (!this.grid) return null;
+    const sp = this.specialCraft();
+    if (sp) return sp.out;
     const r = matchCraft(this.grid, this.size);
     return r ? { id: r.out[0], count: r.out[1] } : null;
   }
@@ -794,6 +940,69 @@ class UI {
     $('armor-points').textContent = `방어 ${inv.armorPoints()}`;
   }
 
+  // the enchanting table's three offers for the item in it
+  renderEnchant() {
+    const e = this.ench;
+    if (!e) return;
+    const g = this.g, p = g.player, cr = g.mode === 'creative';
+    this.enchOffers = e.item ? tableOffers(e.item.id, e.shelves, p.enchSeed) : [null, null, null];
+    const lap = e.lapis ? e.lapis.count : 0;
+    $('container-area').querySelectorAll('[data-eopt]').forEach(el => {
+      const i = +el.dataset.eopt, o = this.enchOffers[i];
+      const ok = !!o && (cr || (p.xpLevel >= o.cost && lap >= o.lapis));
+      let html = '';
+      if (o) {
+        const k = Object.keys(o.ench)[0];
+        html = `<span class="eo-lapis">${'◆'.repeat(o.lapis)}</span><span class="eo-name">${escapeHtml(enchText(k, o.ench[k]))} . . . ?</span><span class="eo-cost">${o.cost}</span>`;
+      }
+      if (el._html !== html) { el.innerHTML = html; el._html = html; }
+      el.classList.toggle('ok', ok);
+      el.classList.toggle('empty', !o);
+    });
+    $('ench-info').textContent = `주변 책장 ${e.shelves}개 (최대 15) · 내 레벨 ${p.xpLevel}` + (e.item ? '' : ' · 마법을 부여할 도구·무기·갑옷·책을 왼쪽 칸에, 청금석을 오른쪽 칸에 넣으세요');
+  }
+
+  onEnchantClick(i) {
+    const e = this.ench, g = this.g, p = g.player, o = this.enchOffers && this.enchOffers[i];
+    if (!e || !o || !e.item) return;
+    const cr = g.mode === 'creative';
+    if (!cr && (p.xpLevel < o.cost || !e.lapis || e.lapis.count < o.lapis)) { Sound.click(); return; }
+    e.item = e.item.id === I.BOOK ? { id: I.ENCHANTED_BOOK, count: 1, ench: Object.assign({}, o.ench) } : Object.assign({}, e.item, { ench: Object.assign({}, o.ench) });
+    if (!cr) {
+      p.spendLevels(o.lapis);
+      e.lapis.count -= o.lapis;
+      if (e.lapis.count <= 0) e.lapis = null;
+    }
+    p.enchSeed = (Math.random() * 2 ** 31) | 0;   // new offers next time, like the original
+    Sound.enchant();
+    g.worldFx('enchant', e.pos.x + 0.5, e.pos.y + 1, e.pos.z + 0.5);
+    this.refreshAfterChange();
+  }
+
+  // a villager's offers
+  renderTrade() {
+    const t = this.trade;
+    if (!t) return;
+    const d = t.data, job = VILLAGER_JOBS[t.mob ? t.mob.color : t.job] || VILLAGER_JOBS[0];
+    $('trade-title').textContent = `주민 · ${job.name} (${TRADE_LEVELS[d.lvl - 1]})`;
+    $('trade-xp').style.width = (Trading.progress(d) * 100) + '%';
+    this.tradeStacks = [];
+    const counts = this.itemCounts(false);
+    const cell = s => { this.tradeStacks.push(s); return `<div class="tslot" data-tstack="${this.tradeStacks.length - 1}">${this.slotHTML(s)}</div>`; };
+    let h = '';
+    d.offers.forEach((o, i) => {
+      const out = o.uses >= o.max;
+      const has = (counts[o.buy[0]] || 0) >= o.buy[1] && (!o.buy2 || (counts[o.buy2[0]] || 0) >= o.buy2[1]);
+      h += `<div class="trade-row${out ? ' out' : has ? '' : ' cant'}" data-trade="${i}">${cell({ id: o.buy[0], count: o.buy[1] })}` +
+        (o.buy2 ? cell({ id: o.buy2[0], count: o.buy2[1] }) : '<div class="tslot empty"></div>') +
+        `<div class="tarrow">${out ? '✕' : '➜'}</div>${cell(o.sell)}<div class="tuses">${out ? '품절' : `${o.max - o.uses}회`}</div></div>`;
+    });
+    if (t.pending) h += '<div class="book-empty">거래 중...</div>';
+    $('trade-list').innerHTML = h;
+  }
+
+  refreshTrade() { if (!this.trade) return; this.renderInvSlots(); this.renderTrade(); }
+
   renderContainer() {
     const box = $('container-area');
     const ghostCells = {};
@@ -812,6 +1021,8 @@ class UI {
       el.classList.toggle('ghost-slot', ghost !== null);
       if (ghost !== null) el.dataset.ghost = ghost; else delete el.dataset.ghost;
     });
+    this.renderEnchant();
+    this.renderTrade();
     this.tickContainer(true);
   }
 
@@ -874,6 +1085,15 @@ class UI {
         if (smeltResult(s.id) !== null) targets = ['fi'];
         else if (FUEL[s.id]) targets = ['ff'];
       }
+      if (this.kind === 'chest') { const k = []; for (let i = 0; i < 27; i++) k.push('k' + i); targets = k; }
+      if (this.kind === 'enchant') {
+        if (s.id === I.LAPIS) targets = ['el'];
+        else if (this.accepts('ei', s) && !this.ench.item) {
+          this.ench.item = Object.assign({}, s, { count: 1 });
+          if (--s.count <= 0) this.slotSet(ref, null);
+          return;
+        }
+      }
     }
     const left = this.moveInto(s, targets);
     if (left <= 0) this.slotSet(ref, null); else s.count = left;
@@ -885,7 +1105,7 @@ class UI {
     this.ghost = null;
     if (ref === 'o') { this.takeCraft(shift); this.refreshAfterChange(); return; }
     if (ref === 'fo') {
-      const s = this.slotGet('fo');
+      const s = this.slotGet('fo'), before = s ? s.count : 0;
       if (s) {
         if (shift) { const left = inv.add(s.id, s.count); this.slotSet('fo', left > 0 ? { id: s.id, count: left } : null); }
         else if (!this.cursor) { this.cursor = s; this.slotSet('fo', null); }
@@ -894,10 +1114,19 @@ class UI {
           this.cursor.count += k; s.count -= k; this.slotSet('fo', s);
         }
       }
+      // taking smelted things out gives the experience they earned
+      const after = this.slotGet('fo');
+      if (before && (after ? after.count : 0) < before) g.collectFurnaceXP(this.furnace);
       this.refreshAfterChange();
       return;
     }
     const s = this.slotGet(ref), c = this.cursor;
+    // the enchanting table takes a single item
+    if (ref === 'ei' && c && c.count > 1 && this.accepts('ei', c)) {
+      if (!s) { this.slotSet('ei', Object.assign({}, c, { count: 1 })); c.count--; if (c.count <= 0) this.cursor = null; }
+      this.refreshAfterChange();
+      return;
+    }
     if (shift && button === 0 && s && !c) this.quickMove(ref);
     else if (button === 0) {
       if (!c) { this.cursor = s; this.slotSet(ref, null); }
@@ -933,6 +1162,16 @@ class UI {
 
   takeCraft(shift) {
     if (!this.grid) return;
+    const sp = this.specialCraft();
+    if (sp) {
+      // an enchanted book put on an item: both go, the enchanted item comes out
+      if (shift) { if (this.g.inventory.addStack(sp.out)) return; }
+      else if (!this.cursor) this.cursor = sp.out;
+      else return;
+      this.grid.fill(null);
+      Sound.enchant();
+      return;
+    }
     const r = matchCraft(this.grid, this.size);
     if (!r) return;
     const [id, n] = r.out, inv = this.g.inventory;
@@ -1027,11 +1266,11 @@ class UI {
     const r = this.bookRecipes()[idx];
     if (!r) return;
     Sound.click();
-    if (this.cursor) { const left = inv.add(this.cursor.id, this.cursor.count, this.cursor.dur); if (left) return; this.cursor = null; }
+    if (this.cursor) { const left = inv.addStack(this.cursor); if (left) return; this.cursor = null; }
     if (r.smelt) {
       const f = this.furnace, id = r.smelt.in;
       if (f.input && f.input.id !== id) {
-        const left = inv.add(f.input.id, f.input.count, f.input.dur);
+        const left = inv.addStack(f.input);
         if (left) { f.input.count = left; this.refreshAfterChange(); return; }
         f.input = null;
       }
@@ -1048,7 +1287,7 @@ class UI {
     for (let i = 0; i < this.grid.length; i++) {
       const s = this.grid[i];
       if (!s) continue;
-      const left = inv.add(s.id, s.count, s.dur);
+      const left = inv.addStack(s);
       if (left > 0) { s.count = left; g.ui.toast('인벤토리가 가득 찼습니다'); this.refreshAfterChange(); return; }
       this.grid[i] = null;
     }

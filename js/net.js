@@ -9,7 +9,7 @@
 //  - room code (any web page, even a static one): browsers talk directly over WebRTC. The free PeerJS
 //    cloud server only introduces them; the host's game does the relay's routing itself.
 
-const NET_VERSION = 3;   // 3: PvP
+const NET_VERSION = 5;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether
 const NET_MODES = { s: 'survival', c: 'creative', x: 'spectator' };
 const netMode = m => (m === 'creative' ? 'c' : m === 'spectator' ? 'x' : 's');
 const SNAP_HZ = 15, STATE_HZ = 20;
@@ -117,6 +117,19 @@ class PlayerAvatar {
     this.armorKey = ''; this.armorMeshes = [];
     this.spectator = false; this.creative = false;
     this.hitCool = 0;   // PvP: time until this player can be hit again
+    this.sleeping = false;
+    this.hookPos = null; this.hookMesh = null; this.hookLine = null;   // their fishing bobber
+  }
+
+  // a copy of this player's fishing bobber, with the line from their hand
+  setHook(h) {
+    if (!h) {
+      if (this.hookMesh) { this.game.scene.remove(this.hookMesh); this.game.scene.remove(this.hookLine); this.hookMesh.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); this.hookLine.geometry.dispose(); this.hookLine.material.dispose(); }
+      this.hookMesh = this.hookLine = this.hookPos = null;
+      return;
+    }
+    if (!this.hookMesh) { this.hookMesh = makeBobberMesh(); this.hookLine = makeLine(); this.game.scene.add(this.hookMesh); this.game.scene.add(this.hookLine); }
+    this.hookPos = h;
   }
 
   // can this player be hurt? (creative and spectator players are invulnerable)
@@ -132,6 +145,8 @@ class PlayerAvatar {
     this.dead = !!o.dead;
     this.spectator = !!o.spec;   // spectators are invisible to everyone else
     this.creative = !!o.crea;
+    this.sleeping = !!o.sleep;
+    this.setHook(o.hook || null);
     if (o.held !== this.heldId) this.setHeld(o.held || 0);
     if (o.armor) this.setArmor(o.armor);
   }
@@ -189,6 +204,16 @@ class PlayerAvatar {
     this.root.rotation.y = this.yaw + Math.PI;
     if (this.dead) { this.deadT = Math.min(1, this.deadT + dt * 2); } else this.deadT = 0;
     this.body.rotation.z = this.deadT * Math.PI / 2;
+    // lying in bed
+    this.body.rotation.x = this.sleeping ? -Math.PI / 2 : 0;
+    this.body.position.y = this.sleeping ? 0.1 : 0;
+    if (this.hookMesh && this.hookPos) {
+      const hp = this.hookPos;
+      this.hookMesh.position.set(hp[0], hp[1], hp[2]);
+      const tip = new THREE.Vector3();
+      this.handHolder.getWorldPosition(tip);
+      setLine(this.hookLine, tip, new THREE.Vector3(hp[0], hp[1] + 0.2, hp[2]));
+    }
     this.body.visible = this.deadT < 1;
     this.tag.visible = !this.dead;
     this.root.visible = !this.spectator;
@@ -202,6 +227,7 @@ class PlayerAvatar {
 
   dispose() {
     this.setHeld(0);
+    this.setHook(null);
     this.game.scene.remove(this.root);
     this.root.traverse(o => { if (o.isMesh) o.geometry.dispose(); });
     this.mat.dispose(); this.tagMat.dispose(); this.tagTex.dispose();
@@ -211,18 +237,32 @@ class PlayerAvatar {
 // ======================================================================
 // Copies of the host's entities on a friend's screen
 class ItemProxy {
-  constructor(game, id, x, y, z) {
+  // scale: a fireball of that size (drawn facing the camera, trailing flames)
+  constructor(game, id, x, y, z, scale) {
     this.game = game;
+    this.pos = new THREE.Vector3(x, y, z); this.target = this.pos.clone();
+    if (scale) {
+      this.fireball = true; this.radius = scale * 0.6;
+      this.mesh = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture(id), transparent: true, alphaTest: 0.4 }));
+      this.mesh.scale.set(scale, scale, 1);
+      this.mesh.position.copy(this.pos);
+      game.scene.add(this.mesh);
+      return;
+    }
     this.mesh = makeItemMesh(id, game.atlasTex);
     const s = this.mesh.userData.flat ? 0.4 : 0.26;
     this.mesh.scale.setScalar(s);
     this.halfH = s / 2;
-    this.pos = new THREE.Vector3(x, y, z); this.target = this.pos.clone();
     this.spin = Math.random() * 6.28; this.age = Math.random() * 3;
     game.scene.add(this.mesh);
   }
   update(dt) {
     this.pos.lerp(this.target, Math.min(1, dt * 12));
+    if (this.fireball) {
+      this.mesh.position.copy(this.pos);
+      if (Math.random() < dt * 40) this.game.particles.emit(this.pos.x, this.pos.y, this.pos.z, 1, 0.5 + Math.random() * 0.4, 0.1, 0, 0.3, 0, 0.35, -1);
+      return;
+    }
     this.age += dt; this.spin += dt * 1.6;
     this.mesh.position.set(this.pos.x, this.pos.y + this.halfH + 0.06 + Math.sin(this.age * 2.5) * 0.06, this.pos.z);
     this.mesh.rotation.y = this.spin;
@@ -257,6 +297,7 @@ class RemotePlayer {
     this.net = net; this.game = net.game; this.id = id; this.name = name; this.mode = mode;
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3();
     this.yaw = 0; this.pitch = 0; this.health = 20; this.dead = false; this.held = 0; this.flags = 0;
+    this.sleeping = false; this.sleepSince = 0; this.hook = null;
     this.ready = false;            // true after its first position update
     this.room = { f: 36, p: [] };  // free slots / ids with room in a stack (for item pickup)
     this.armor = [0, 0, 0, 0];
@@ -275,14 +316,20 @@ class RemotePlayer {
     if (NET_MODES[m.md]) this.mode = NET_MODES[m.md];   // friends switch modes with G too
     if (Array.isArray(m.ar)) this.armor = m.ar.map(v => v | 0).slice(0, 4);
     if (m.room) this.room = m.room;
+    const sleeping = !!(this.flags & 8);
+    if (sleeping && !this.sleeping) this.sleepSince = performance.now();
+    this.sleeping = sleeping;
+    this.hook = Array.isArray(m.hk) ? m.hk.map(Number) : null;
     this.ready = true;
-    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', crea: this.mode === 'creative', armor: this.armor });
+    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', crea: this.mode === 'creative', armor: this.armor, sleep: sleeping, hook: this.hook });
   }
 
   // a monster or arrow hit this friend: their own game applies it (armour of invulnerability, knockback)
-  damage(n, cause, src, kb) {
+  damage(n, cause, src, kb, opt) {
     if (!this.targetable || n <= 0) return false;
-    this.net.send({ t: 'hurt', to: this.id, n, cause, src: src ? { x: r2(src.x), z: r2(src.z) } : null, kb });
+    const o = opt ? { type: opt.type, fire: opt.fire, effect: opt.effect || undefined } : undefined;
+    this.net.send({ t: 'hurt', to: this.id, n, cause, src: src ? { x: r2(src.x), z: r2(src.z) } : null, kb, o });
+    if (opt && opt.by && this.game.mobs) this.game.mobs.ownerHurt(this, opt.by);
     this.avatar.hurtT = 0.3;
     return true;
   }
@@ -770,7 +817,7 @@ class NetHost extends NetConn {
   playerAt(x, y, z) { for (const rp of this.remotes.values()) if (rp.intersectsBlock(x, y, z)) return true; return false; }
 
   give(rp, stack) {
-    this.send({ t: 'give', to: rp.id, s: { id: stack.id, count: stack.count, dur: stack.dur } });
+    this.send({ t: 'give', to: rp.id, s: { id: stack.id, count: stack.count, dur: stack.dur, ench: stack.ench } });
     if (!rp.room.p.includes(stack.id)) { rp.room.f--; if (maxStack(stack.id) > stack.count) rp.room.p.push(stack.id); }
   }
 
@@ -783,11 +830,11 @@ class NetHost extends NetConn {
   }
 
   // the host hit a friend (melee)
-  hitPlayer(t, dmg, kb) {
+  hitPlayer(t, dmg, kb, fire) {
     const rp = t.rp, a = rp.avatar;
     if (!rp.targetable || a.hitCool > 0) return false;
     a.hitCool = PVP_COOL;
-    return rp.damage(dmg, `${this.name}에게 살해당했습니다`, this.game.player.pos, kb);
+    return rp.damage(dmg, `${this.name}에게 살해당했습니다`, this.game.player.pos, kb, { fire });
   }
 
   // a friend hit another player (id 0: the host)
@@ -803,7 +850,51 @@ class NetHost extends NetConn {
       if (target.avatar.hitCool > 0) return;
       target.avatar.hitCool = PVP_COOL;
     }
-    target.damage(dmg, `${rp.name}에게 살해당했습니다`, { x: rp.pos.x, z: rp.pos.z }, kb);
+    target.damage(dmg, `${rp.name}에게 살해당했습니다`, { x: rp.pos.x, z: rp.pos.z }, kb, { fire: Math.min(+m.fire || 0, 8) });
+  }
+
+  // a friend opens a furnace or a chest: they get its contents and nobody else can open it meanwhile
+  openContainer(rp, m) {
+    const g = this.game, k = m.x + ',' + m.y + ',' + m.z, b = g.world.getBlock(m.x, m.y, m.z);
+    const kind = b === B.FURNACE || b === B.FURNACE_LIT ? 'furnace' : b > 0 && BLOCKS[b].container === 'chest' ? 'chest' : null;
+    if (!kind) return;
+    const obj = kind === 'furnace' ? g.getFurnace(m.x, m.y, m.z) : g.getChest(m.x, m.y, m.z);
+    if ((this.locks.has(k) && this.locks.get(k) !== rp.id) || (g.state === 'inventory' && (g.ui.furnace === obj || g.ui.chest === obj))) {
+      this.send({ t: 'cbusy', to: rp.id }); return;
+    }
+    this.locks.set(k, rp.id);
+    this.send({ t: 'container', to: rp.id, key: k, kind, x: m.x, y: m.y, z: m.z, data: obj });
+  }
+
+  // a friend right-clicked a mob with an item: do it here and tell them what it cost or gave
+  mobUse(rp, m) {
+    const mob = this.findMob(m.id);
+    if (!mob || !rp.alivePlayer || mob.pos.distanceTo(rp.pos) > 8) return;
+    const r = this.game.mobs.useOn(mob, rp, m.item | 0, rp.mode === 'creative');
+    if (r) this.send({ t: 'mobused', to: rp.id, item: m.item | 0, r });
+  }
+
+  // trading for a friend: the villager lives here
+  villagerOpen(rp, m) {
+    const mob = this.findMob(m.id);
+    if (!mob || !mob.def.villager || mob.baby) return;
+    Trading.ensure(mob);
+    mob.busyT = 600; mob.trader = rp;
+    Sound.mob('villager', 'idle', mob.pos.x, mob.eyeY, mob.pos.z);
+    this.send({ t: 'vtrades', to: rp.id, id: mob.nid, job: mob.color, data: mob.trade });
+  }
+
+  villagerTrade(rp, m) {
+    const g = this.game, mob = this.findMob(m.id);
+    const t = mob && mob.trade, o = t && t.offers[m.i | 0];
+    const n = o ? Math.max(0, Math.min(m.n | 0, o.max - o.uses)) : 0;
+    const before = o ? JSON.parse(JSON.stringify(o)) : null;
+    let up = false;
+    if (n > 0) {
+      up = g.villagerTraded(mob, o, n);
+      g.spawnOrbs(rp.pos.x, rp.pos.y + 0.5, rp.pos.z, n * rnd(3, 6) + (up ? 5 : 0));
+    }
+    this.send({ t: 'vdone', to: rp.id, id: m.id, n, o: before, data: t || null });
   }
 
   onClientMsg(rp, m) {
@@ -816,52 +907,68 @@ class NetHost extends NetConn {
         break;
       case 'blocks':
         this.applyBlocks(m.b, (x, y, z, old, id) => {
-          const wasF = old === B.FURNACE || old === B.FURNACE_LIT, isF = id === B.FURNACE || id === B.FURNACE_LIT;
-          if (wasF && !isF) g.removeFurnace(x, y, z);
+          const cont = b => b === B.FURNACE || b === B.FURNACE_LIT ? 'furnace' : b > 0 && BLOCKS[b].container ? 'chest' : null;
+          if (cont(old) && cont(old) !== cont(id)) g.removeContainer(x, y, z, old);
         });
         this.broadcast({ t: 'blocks', b: m.b }, rp.id);
         break;
       case 'spawn':
         for (const s of m.items || []) {
           if (!ITEMS[s.id] || !(s.count > 0)) continue;
-          const e = g.spawnItem({ id: s.id, count: Math.min(s.count | 0, 64), dur: s.dur }, s.x, s.y, s.z, s.vx, s.vy, s.vz);
+          const e = g.spawnItem({ id: s.id, count: Math.min(s.count | 0, 64), dur: s.dur, ench: s.ench && typeof s.ench === 'object' ? s.ench : undefined }, s.x, s.y, s.z, s.vx, s.vy, s.vz);
           if (s.pd) e.pickupDelay = s.pd;
         }
         break;
       case 'attack': {
         const mob = this.findMob(m.id);
-        if (mob && rp.alivePlayer) mob.hurt(Math.min(+m.dmg || 0, 40), { x: m.x, z: m.z }, Math.min(+m.kb || 0, 12), rp);
+        if (!mob || !rp.alivePlayer) break;
+        if (m.loot) mob.looting = Math.min(3, m.loot | 0);
+        if (mob.hurt(Math.min(+m.dmg || 0, 40), { x: m.x, z: m.z }, Math.min(+m.kb || 0, 24), rp) && m.fire) mob.fire = Math.max(mob.fire, Math.min(8, +m.fire));
         break;
       }
       case 'shear': { const mob = this.findMob(m.id); if (mob) mob.shear(); break; }
       case 'pvp': this.pvp(rp, m); break;
       case 'arrow': {
         const a = m.a;
-        if (Array.isArray(a) && a.length >= 8) g.mobs.spawnArrow(a[0], a[1], a[2], a[3], a[4], a[5], true, a[6], !!a[7], rp);
+        if (Array.isArray(a) && a.length >= 8) g.mobs.spawnArrow(a[0], a[1], a[2], a[3], a[4], a[5], true, Math.min(+a[6] || 2, 6), !!a[7], rp, { fire: !!a[8], punch: Math.min(2, a[9] | 0), noPickup: !!a[10] });
         break;
       }
       case 'ignite': if (g.world.getBlock(m.x, m.y, m.z) === B.TNT) g.igniteTNT(m.x, m.y, m.z); break;
       case 'egg':
         if (MOB_DEFS[m.type] && [m.x, m.y, m.z].every(Number.isFinite) && rp.pos.distanceTo(new THREE.Vector3(m.x, m.y, m.z)) < 12) g.mobs.spawnMob(m.type, m.x, m.y, m.z);
         break;
-      case 'fopen': {
-        const k = m.x + ',' + m.y + ',' + m.z, b = g.world.getBlock(m.x, m.y, m.z);
-        if (b !== B.FURNACE && b !== B.FURNACE_LIT) break;
-        const f = g.getFurnace(m.x, m.y, m.z);
-        if ((this.locks.has(k) && this.locks.get(k) !== rp.id) || (g.state === 'inventory' && g.ui.furnace === f)) {
-          this.send({ t: 'fbusy', to: rp.id }); break;
-        }
-        this.locks.set(k, rp.id);
-        this.send({ t: 'furnace', to: rp.id, key: k, x: m.x, y: m.y, z: m.z, f });
-        break;
-      }
-      case 'fsync': case 'fclose': {
+      case 'copen': this.openContainer(rp, m); break;
+      case 'csync': case 'cclose': {
         if (this.locks.get(m.key) !== rp.id) break;
-        const f = g.furnaces.get(m.key);
-        if (f && m.f) Object.assign(f, m.f);
-        if (m.t === 'fclose') this.locks.delete(m.key);
+        const f = g.furnaces.get(m.key), c = g.chests.get(m.key);
+        if (f && m.data) Object.assign(f, m.data);
+        else if (c && m.data && Array.isArray(m.data.slots)) c.slots = m.data.slots.slice(0, 27).map(s => (s && ITEMS[s.id] && s.count > 0 ? s : null));
+        if (m.t === 'cclose') this.locks.delete(m.key);
         break;
       }
+      case 'orbs':
+        if ([m.x, m.y, m.z].every(Number.isFinite) && rp.pos.distanceTo(new THREE.Vector3(m.x, m.y, m.z)) < 16) g.spawnOrbs(m.x, m.y, m.z, Math.min(m.n | 0, 2000));
+        break;
+      case 'throw':
+        if (ITEMS[m.id] && ITEMS[m.id].throwable && Array.isArray(m.p) && Array.isArray(m.v)) g.spawnThrown(m.id, +m.p[0], +m.p[1], +m.p[2], +m.v[0], +m.v[1], +m.v[2], rp);
+        break;
+      case 'mobuse': this.mobUse(rp, m); break;
+      // a friend stepped through a nether portal: find (or build) its other end and send them there
+      case 'portal': {
+        const d = g.portalFor(rp, +m.x, +m.y, +m.z);
+        this.flushBlocks();
+        this.send({ t: 'portal', to: rp.id, d: d ? { x: r2(d.x), y: r2(d.y), z: r2(d.z), yaw: r2(d.yaw) } : null });
+        break;
+      }
+      case 'deflect': {
+        const e = g.entities.find(e => e.isFireball && e.nid === m.id), d = Array.isArray(m.d) ? new THREE.Vector3(+m.d[0], +m.d[1], +m.d[2]) : null;
+        if (e && d && d.lengthSq() > 0.01 && e.pos.distanceTo(rp.pos) < 7) e.deflect(d.normalize(), rp);
+        break;
+      }
+      case 'bedboom': if (Math.hypot(m.x - rp.pos.x, m.z - rp.pos.z) < 8) g.bedBoom(m.x | 0, m.y | 0, m.z | 0); break;
+      case 'vopen': this.villagerOpen(rp, m); break;
+      case 'vtrade': this.villagerTrade(rp, m); break;
+      case 'vclose': { const mob = this.findMob(m.id); if (mob && mob.trader === rp) mob.busyT = 0; break; }
       case 'chat': {
         const text = String(m.text || '').slice(0, 120).trim();
         if (!text) break;
@@ -874,19 +981,21 @@ class NetHost extends NetConn {
     }
   }
 
-  // the host removed a furnace a friend has open
-  furnaceRemoved(k) {
+  // the host removed a furnace or chest a friend has open
+  containerRemoved(k) {
     const who = this.locks.get(k);
     if (who === undefined) return;
     this.locks.delete(k);
-    this.send({ t: 'fgone', to: who, key: k });
+    this.send({ t: 'cgone', to: who, key: k });
   }
 
   onLocalDeath(cause) { this.system(`${this.name}: ${cause}`); }
 
+  flushBlocks() { if (this.outBlocks.length) { this.broadcast({ t: 'blocks', b: this.outBlocks }); this.outBlocks = []; } }
+
   tick(dt) {
     const g = this.game;
-    if (this.outBlocks.length) { this.broadcast({ t: 'blocks', b: this.outBlocks }); this.outBlocks = []; }
+    this.flushBlocks();
     if (this.fxq.length) { this.broadcast({ t: 'fx', e: this.fxq }); this.fxq = []; }
     for (const rp of this.remotes.values()) rp.avatar.update(dt);
     this.snapT += dt;
@@ -895,24 +1004,29 @@ class NetHost extends NetConn {
 
   sendSnapshots() {
     const g = this.game, p = g.player;
-    // flags: 1 swing, 2 hurt, 4 dead, 8 spectator (invisible), 16 creative (can't be hurt); last column: worn armour
+    // flags: 1 swing, 2 hurt, 4 dead, 8 spectator (invisible), 16 creative (can't be hurt), 32 asleep;
+    // then worn armour and the fishing bobber
+    const hk = g.hook ? [r2(g.hook.pos.x), r2(g.hook.pos.y), r2(g.hook.pos.z)] : 0;
     const players = [[0, this.name, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(p.yaw), r2(p.pitch),
-      g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0) | (g.mode === 'creative' ? 16 : 0),
-      g.inventory.armorIds()]];
+      g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0) | (g.mode === 'creative' ? 16 : 0) | (p.sleep ? 32 : 0),
+      g.inventory.armorIds(), hk]];
     for (const rp of this.remotes.values()) {
       if (!rp.ready) continue;
       players.push([rp.id, rp.name, r2(rp.pos.x), r2(rp.pos.y), r2(rp.pos.z), r2(rp.yaw), r2(rp.pitch), rp.held,
-        (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0) | (rp.mode === 'creative' ? 16 : 0), rp.armor]);
+        (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0) | (rp.mode === 'creative' ? 16 : 0) | (rp.sleeping ? 32 : 0), rp.armor, rp.hook || 0]);
     }
-    const mobs = [], items = [], tnts = [], arrows = [];
+    const mobs = [], items = [], tnts = [], arrows = [], orbs = [];
     for (const m of g.mobs.mobs) {
-      const fl = (m.onGround ? 1 : 0) | (m.hurtT > 0 ? 2 : 0) | (m.fire > 0 ? 4 : 0) | (m.aiming ? 8 : 0) | (m.sheared ? 16 : 0) | (m.swingT > 0 ? 32 : 0) | (m.inWater ? 64 : 0);
+      // 128 creeper swelling, 256 tamed, 512 sitting, 1024 angry, 2048 baby, 4096 in love
+      const fl = (m.onGround ? 1 : 0) | (m.hurtT > 0 ? 2 : 0) | (m.fire > 0 ? 4 : 0) | (m.aiming ? 8 : 0) | (m.sheared ? 16 : 0) | (m.swingT > 0 ? 32 : 0) | (m.inWater ? 64 : 0) |
+        (m.fuse > 0 ? 128 : 0) | (m.owner ? 256 : 0) | (m.sitting ? 512 : 0) | (m.angryT > 0 || (m.def.wolf && !m.owner && m.target) ? 1024 : 0) | (m.baby ? 2048 : 0) | (m.loveT > 0 ? 4096 : 0);
       mobs.push([this.nid(m), this.mobType[m.type], r2(m.pos.x), r2(m.pos.y), r2(m.pos.z), r2(m.bodyYaw), r2(m.lookYaw), r2(m.lookPitch), r2(m.vel.x), r2(m.vel.z), fl, m.color, m.deathT >= 0 ? r2(m.deathT) : -1]);
     }
     for (const e of g.entities) {
       if (e.removed) continue;
       if (e.isTNT) tnts.push([this.nid(e), r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), r2(e.fuse)]);
-      else if (e.stack) items.push([this.nid(e), e.stack.id, r2(e.pos.x), r2(e.pos.y), r2(e.pos.z)]);
+      else if (e.isOrb) orbs.push([this.nid(e), r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), e.value]);
+      else if (e.stack || e.iconId) items.push([this.nid(e), e.iconId || e.stack.id, r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), e.netScale || 0]);
     }
     for (const a of g.mobs.arrows) arrows.push([this.nid(a), r2(a.pos.x), r2(a.pos.y), r2(a.pos.z), r2(a.vel.x), r2(a.vel.y), r2(a.vel.z)]);
     const near = (rp, row, i) => Math.abs(row[i] - rp.pos.x) < NET_VIEW && Math.abs(row[i + 2] - rp.pos.z) < NET_VIEW;
@@ -922,7 +1036,7 @@ class NetHost extends NetConn {
         t: 'snap', to: rp.id, time: r2(g.time * 1e4) / 1e4, d: g.difficulty, w: [g.weather.rainTarget, g.weather.thunderTarget],
         p: players.filter(r => r[0] !== rp.id),
         m: mobs.filter(r => near(rp, r, 2)), i: items.filter(r => near(rp, r, 2)),
-        n: tnts.filter(r => near(rp, r, 1)), a: arrows.filter(r => near(rp, r, 1)),
+        n: tnts.filter(r => near(rp, r, 1)), a: arrows.filter(r => near(rp, r, 1)), o: orbs.filter(r => near(rp, r, 1)),
       });
     }
   }
@@ -952,9 +1066,9 @@ class NetClient extends NetConn {
     this.name = cleanName(name);
     this.difficulty = 2;
     this.avatars = new Map();   // player id -> PlayerAvatar
-    this.items = new Map(); this.arrows = new Map(); this.tnts = new Map();
-    this.stateT = 0; this.saveT = 0; this.furnaceT = 0;
-    this.furnaceKey = null;
+    this.items = new Map(); this.arrows = new Map(); this.tnts = new Map(); this.orbs = new Map();
+    this.stateT = 0; this.saveT = 0; this.contT = 0;
+    this.contKey = null;        // the furnace or chest this player has open (the host's copy is locked)
     this.hostName = '';
   }
 
@@ -998,15 +1112,33 @@ class NetClient extends NetConn {
       case 'blocks': this.applyBlocks(m.b); break;
       case 'snap': this.applySnap(m); break;
       case 'give': {
-        const s = m.s, left = g.inventory.add(s.id, s.count, s.dur);
+        const s = m.s, left = g.inventory.addStack(s);
         if (left < s.count) Sound.pop();
         if (left > 0) {
           const p = g.player.pos;
-          this.send({ t: 'spawn', items: [{ id: s.id, count: left, dur: s.dur, x: p.x, y: p.y + 0.5, z: p.z, vx: 0, vy: 2, vz: 0, pd: 2 }] });
+          this.send({ t: 'spawn', items: [{ id: s.id, count: left, dur: s.dur, ench: s.ench, x: p.x, y: p.y + 0.5, z: p.z, vx: 0, vy: 2, vz: 0, pd: 2 }] });
         }
         break;
       }
-      case 'hurt': g.player.damage(m.n, m.cause, m.src, m.kb); break;
+      case 'hurt': g.player.damage(m.n, m.cause, m.src, m.kb, m.o); break;
+      case 'xp': g.gainXP(Math.min(m.n | 0, 5000)); break;
+      case 'wake': g.wake(); break;
+      case 'portal': if (m.d) g.arrive(m.d); else g.portalPending = false; break;
+      case 'mobused': g.applyMobUse(m.r || {}, m.item | 0); break;
+      case 'vtrades': {
+        const mob = g.mobs.byNid.get(m.id);
+        g.openInventory('trade', null, { mob, nid: m.id, job: m.job | 0, data: m.data, remote: true });
+        break;
+      }
+      case 'vdone': {
+        const t = g.ui.trade;
+        if (!t || t.nid !== m.id) break;
+        t.pending = false;
+        if (m.n > 0 && m.o) g.completeTrade(m.o, m.n); else Sound.click();
+        if (m.data) t.data = m.data;
+        g.ui.refreshTrade();
+        break;
+      }
       case 'blast': applyBlast(g, m.n, m.v, m.cause); break;
       case 'fx':
         for (const e of m.e) {
@@ -1016,30 +1148,31 @@ class NetClient extends NetConn {
           else if (e[0] === 'boom') explosionFx(g, e[1], e[2], e[3], e[4]);
           else if (e[0] === 'bolt') g.weather.strike(e[1], e[2], e[3], false);
           else if (e[0] === 'door') Sound.door(!!e[1], e[2], e[3], e[4]);
+          else playWorldFx(g, e[0], e[1], e[2], e[3]);
         }
         break;
       case 'chat': g.ui.chatLine(m.text, m.sys ? 'sys' : ''); break;
-      case 'furnace':
-        g.furnaces.set(m.key, m.f);
-        this.furnaceKey = m.key; this.furnaceT = 0;
-        if (!g.openInventory('furnace', { x: m.x, y: m.y, z: m.z }, m.f)) this.closeFurnace(m.f);
+      case 'container':
+        (m.kind === 'furnace' ? g.furnaces : g.chests).set(m.key, m.data);
+        this.contKey = m.key; this.contT = 0;
+        if (!g.openInventory(m.kind, { x: m.x, y: m.y, z: m.z }, m.data)) this.closeContainer(m.data);
         break;
-      case 'fbusy': g.ui.toast('다른 플레이어가 이 화로를 쓰고 있습니다'); break;
-      case 'fgone':
-        if (this.furnaceKey === m.key) {
-          this.furnaceKey = null;
-          g.furnaces.delete(m.key);
-          if (g.state === 'inventory' && g.ui.furnace) { g.ui.furnace = null; g.closeInventory(); }
+      case 'cbusy': g.ui.toast('다른 플레이어가 쓰고 있습니다'); break;
+      case 'cgone':
+        if (this.contKey === m.key) {
+          this.contKey = null;
+          g.furnaces.delete(m.key); g.chests.delete(m.key);
+          if (g.state === 'inventory' && (g.ui.furnace || g.ui.chest)) { g.ui.furnace = null; g.ui.chest = null; g.closeInventory(); }
         }
         break;
     }
   }
 
   // the player hit a mob: the host decides the outcome
-  hitMob(m, dmg, src, kb) {
+  hitMob(m, dmg, src, kb, fire, loot) {
     if (m.localInvuln > 0 || !m.alive) return false;
     m.localInvuln = 0.5; m.hurtT = 0.4;
-    this.send({ t: 'attack', id: m.nid, dmg: r2(dmg), kb: r2(kb), x: src ? r2(src.x) : m.pos.x, z: src ? r2(src.z) : m.pos.z });
+    this.send({ t: 'attack', id: m.nid, dmg: r2(dmg), kb: r2(kb), x: src ? r2(src.x) : m.pos.x, z: src ? r2(src.z) : m.pos.z, fire: fire || 0, loot: loot || 0 });
     return true;
   }
 
@@ -1050,25 +1183,25 @@ class NetClient extends NetConn {
   }
 
   // this player hit another one: the host checks it and hurts them in their own game
-  hitPlayer(t, dmg, kb) {
+  hitPlayer(t, dmg, kb, fire) {
     const a = t.avatar;
     if (!a.vulnerable || a.hitCool > 0) return false;
     a.hitCool = PVP_COOL; a.hurtT = 0.3;
-    this.send({ t: 'pvp', id: t.id, dmg: r2(dmg), kb: r2(kb) });
+    this.send({ t: 'pvp', id: t.id, dmg: r2(dmg), kb: r2(kb), fire: fire || 0 });
     return true;
   }
 
   spawnItem(stack, x, y, z, vx, vy, vz, pd) {
-    this.send({ t: 'spawn', items: [{ id: stack.id, count: stack.count, dur: stack.dur, x: r2(x), y: r2(y), z: r2(z), vx: r2(vx), vy: r2(vy), vz: r2(vz), pd }] });
+    this.send({ t: 'spawn', items: [{ id: stack.id, count: stack.count, dur: stack.dur, ench: stack.ench, x: r2(x), y: r2(y), z: r2(z), vx: r2(vx), vy: r2(vy), vz: r2(vz), pd }] });
   }
 
-  requestFurnace(pos) { this.send({ t: 'fopen', x: pos.x, y: pos.y, z: pos.z }); }
+  requestContainer(pos) { this.send({ t: 'copen', x: pos.x, y: pos.y, z: pos.z }); }
 
-  closeFurnace(f) {
-    if (!this.furnaceKey) return;
-    this.send({ t: 'fclose', key: this.furnaceKey, f });
-    this.game.furnaces.delete(this.furnaceKey);
-    this.furnaceKey = null;
+  closeContainer(data) {
+    if (!this.contKey) return;
+    this.send({ t: 'cclose', key: this.contKey, data });
+    this.game.furnaces.delete(this.contKey); this.game.chests.delete(this.contKey);
+    this.contKey = null;
   }
 
   sendSave() {
@@ -1102,19 +1235,21 @@ class NetClient extends NetConn {
       this.send({
         t: 's', p: [r2(pl.pos.x), r2(pl.pos.y), r2(pl.pos.z)], v: [r2(pl.vel.x), r2(pl.vel.y), r2(pl.vel.z)], r: [r2(pl.yaw), r2(pl.pitch)],
         h: r2(pl.health), d: dead ? 1 : 0, i: g.inventory.held ? g.inventory.held.id : 0,
-        f: (g.hand.swinging ? 1 : 0) | (pl.hurtTime > 0 ? 2 : 0) | (pl.flying ? 4 : 0), room: this.room(),
+        f: (g.hand.swinging ? 1 : 0) | (pl.hurtTime > 0 ? 2 : 0) | (pl.flying ? 4 : 0) | (pl.sleep ? 8 : 0), room: this.room(),
         md: netMode(g.mode), ar: g.inventory.armorIds(),
+        hk: g.hook ? [r2(g.hook.pos.x), r2(g.hook.pos.y), r2(g.hook.pos.z)] : undefined,
       });
     }
     this.saveT += dt;
     if (this.saveT >= 5) { this.saveT = 0; this.sendSave(); }
-    if (this.furnaceKey) {
-      this.furnaceT += dt;
-      const f = g.furnaces.get(this.furnaceKey);
-      if (this.furnaceT >= 1 && f) { this.furnaceT = 0; this.send({ t: 'fsync', key: this.furnaceKey, f }); }
+    if (this.contKey) {
+      this.contT += dt;
+      const f = g.furnaces.get(this.contKey) || g.chests.get(this.contKey);
+      if (this.contT >= 1 && f) { this.contT = 0; this.send({ t: 'csync', key: this.contKey, data: f }); }
     }
     for (const a of this.avatars.values()) a.update(dt);
     for (const it of this.items.values()) it.update(dt);
+    for (const o of this.orbs.values()) o.update(dt);
     for (const a of this.arrows.values()) a.update(dt);
     for (const t of this.tnts.values()) {
       t.pos.lerp(t.netPos, Math.min(1, dt * 12));
@@ -1139,9 +1274,10 @@ class NetClient extends NetConn {
       }
       for (const [k, o] of map) if (!seen.has(k)) { o.dispose(); map.delete(k); }
     };
-    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, armor: r[9] }));
+    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, sleep: r[8] & 32, armor: r[9], hook: r[10] || null }));
+    sync(this.orbs, m.o || [], r => new OrbProxy(g, r[1], r[2], r[3], r[4]), (o, r) => o.target.set(r[1], r[2], r[3]));
     g.mobs.applySnapshot(m.m);
-    sync(this.items, m.i, r => new ItemProxy(g, r[1], r[2], r[3], r[4]), (it, r) => it.target.set(r[2], r[3], r[4]));
+    sync(this.items, m.i, r => new ItemProxy(g, r[1], r[2], r[3], r[4], r[5]), (it, r) => it.target.set(r[2], r[3], r[4]));
     sync(this.arrows, m.a, r => new ArrowProxy(g, r[1], r[2], r[3]), (a, r) => { a.target.set(r[1], r[2], r[3]); a.vel.set(r[4], r[5], r[6]); });
     sync(this.tnts, m.n, r => { const t = new PrimedTNT(g, r[1], r[2], r[3], r[4]); t.netPos = t.pos.clone(); return t; }, (t, r) => { t.netPos.set(r[1], r[2], r[3]); t.fuse = r[4]; });
   }
@@ -1160,6 +1296,6 @@ class NetClient extends NetConn {
   }
 
   disposeProxies() {
-    for (const map of [this.avatars, this.items, this.arrows, this.tnts]) { for (const o of map.values()) o.dispose(); map.clear(); }
+    for (const map of [this.avatars, this.items, this.arrows, this.tnts, this.orbs]) { for (const o of map.values()) o.dispose(); map.clear(); }
   }
 }

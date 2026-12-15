@@ -5,6 +5,7 @@ const P_W = 0.6, P_H = 1.8, P_EYE = 1.62;
 const GRAVITY = 28, JUMP_V = 8.6;
 const WALK = 4.3, SPRINT = 5.9, FLY = 10.9, FLY_SPRINT = 21;
 const RAW = { raw: true };
+const FALL = { raw: true, type: 'fall' };
 
 // damage after armour, with the original's formula (toughness helps against big hits)
 function armorReduce(dmg, points, tough) {
@@ -32,7 +33,31 @@ class Player {
     this.effects = {};   // name -> seconds left (poison, hunger)
     this.lastSpace = 0;
     this.collidedH = false;
+    this.fire = 0;                       // seconds left burning
+    this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0;
+    this.enchSeed = (Math.random() * 2 ** 31) | 0;   // what the enchanting table offers (changes after each enchant)
+    this.bed = null;                     // [x, y, z] of the bed (head half) this player respawns at
+    this.sleep = null;                   // { x, y, z, t } while lying in a bed
+    this.inPortal = false; this.portalT = 0; this.portalCool = false;   // standing in a nether portal (and for how long)
+    this.inFire = 0;                     // 1: touching fire, 2: soul fire
+    this.under = 0;                      // the block underfoot
   }
+
+  // ---- experience ----
+  addXP(n) {
+    if (n <= 0) return false;
+    this.xpTotal += n;
+    this.xpProgress += n / xpToNext(this.xpLevel);
+    let up = false;
+    while (this.xpProgress >= 1) { this.xpProgress = (this.xpProgress - 1) * xpToNext(this.xpLevel) / xpToNext(this.xpLevel + 1); this.xpLevel++; up = true; }
+    return up;
+  }
+  spendLevels(n) {
+    this.xpLevel = Math.max(0, this.xpLevel - n);
+    if (this.xpLevel === 0 && this.xpProgress < 0) this.xpProgress = 0;
+  }
+  // the experience dropped on death (the original: 7 per level, up to 100)
+  get deathXP() { return Math.min(100, this.xpLevel * 7); }
 
   get eyeY() { return this.pos.y + P_EYE; }
   get mode() { return this.game.mode; }
@@ -104,12 +129,27 @@ class Player {
     for (let y = Math.floor(p.y + 0.1); y <= Math.floor(p.y + P_H - 0.1); y++)
       for (const [ox, oz] of [[-hw, -hw], [hw, -hw], [-hw, hw], [hw, hw]]) {
         const b = w.getBlock(Math.floor(p.x + ox), y, Math.floor(p.z + oz));
-        if (b === B.WATER) water = true; else if (b === B.LAVA) lava = true;
+        if (isWater(b)) water = true; else if (isLava(b)) lava = true;
       }
     this.inWater = water; this.inLava = lava;
     const eb = w.getBlock(Math.floor(p.x), Math.floor(p.y + P_EYE), Math.floor(p.z));
-    this.headInWater = eb === B.WATER;
-    this.headInLava = eb === B.LAVA;
+    this.headInWater = isWater(eb);
+    this.headInLava = isLava(eb);
+    // flowing water carries the player along
+    this.flow = water ? fluidFlow(w, Math.floor(p.x), Math.floor(p.y + 0.1), Math.floor(p.z)) || fluidFlow(w, Math.floor(p.x), Math.floor(p.y + 1), Math.floor(p.z)) : null;
+    // nether portals and fire the body touches, and the block underfoot (soul sand, magma)
+    let portal = false, fire = 0;
+    const h2 = P_W / 2;
+    for (let y = Math.floor(p.y); y <= Math.floor(p.y + P_H - 0.01); y++)
+      for (let z = Math.floor(p.z - h2); z <= Math.floor(p.z + h2 - 1e-7); z++)
+        for (let x = Math.floor(p.x - h2); x <= Math.floor(p.x + h2 - 1e-7); x++) {
+          const b = w.getBlock(x, y, z);
+          if (b <= 0) continue;
+          if (BLOCKS[b].portal) portal = true;
+          else if (BLOCKS[b].fire) fire = Math.max(fire, BLOCKS[b].fire);
+        }
+    this.inPortal = portal; this.inFire = fire;
+    this.under = w.getBlock(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
   }
 
   update(dt, input) {
@@ -136,10 +176,12 @@ class Player {
     let speed = this.flying ? (this.sprinting ? FLY_SPRINT : FLY) : (this.sprinting ? SPRINT : WALK);
     if (this.inWater && !this.flying) speed *= 0.5;
     if (this.inLava && !this.flying) speed *= 0.35;
+    if (this.onGround && !this.flying && this.under === B.SOUL_SAND) speed *= 0.45;   // soul sand drags at the feet
     const k = this.flying ? 8 : (this.onGround ? 14 : (this.inWater ? 6 : 2.5));
     const a = Math.min(1, k * dt);
-    this.vel.x += (wx * speed - this.vel.x) * a;
-    this.vel.z += (wz * speed - this.vel.z) * a;
+    const cur = this.flow && !this.flying ? 2.4 : 0;
+    this.vel.x += (wx * speed + (cur ? this.flow[0] * cur : 0) - this.vel.x) * a;
+    this.vel.z += (wz * speed + (cur ? this.flow[1] * cur : 0) - this.vel.z) * a;
 
     // --- vertical ---
     if (this.flying) {
@@ -172,6 +214,10 @@ class Player {
       this.pos.y = clamp(this.pos.y, -10, CH + 40);
       this.onGround = false; this.collidedH = false;
     } else this.onGround = this.move(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);
+    // the edge of the world: the overworld stops long before the Nether begins
+    const xmin = inNether(this.pos.x) ? NETHER_EDGE + 100 : -WORLD_EDGE, xmax = inNether(this.pos.x) ? NETHER_X + WORLD_EDGE : WORLD_EDGE;
+    if (this.pos.x < xmin || this.pos.x > xmax) { this.pos.x = clamp(this.pos.x, xmin, xmax); this.vel.x = 0; }
+    if (Math.abs(this.pos.z) > WORLD_EDGE) { this.pos.z = clamp(this.pos.z, -WORLD_EDGE, WORLD_EDGE); this.vel.z = 0; }
     if (this.flying && this.onGround && !creative) this.flying = false;
     if (this.flying && this.onGround && input.down && !spectator) this.flying = false;
 
@@ -194,12 +240,12 @@ class Player {
     if (this.onGround && !wasGround) {
       if (this.fallPeak !== null) {
         const d = this.fallPeak - this.pos.y;
-        if (d > 3.4) this.damage(Math.floor(d - 3), '높은 곳에서 떨어졌습니다', null, 0, RAW);
+        if (d > 3.4) this.damage(Math.floor(d - 3), '높은 곳에서 떨어졌습니다', null, 0, FALL);
         if (d > 1.2) Sound.step('stone', 1.4);
       }
       this.fallPeak = null;
     }
-    if (this.pos.y < -20) this.damage(100, '세계 밖으로 떨어졌습니다', null, 0, RAW);
+    if (this.pos.y < -20) this.damage(100, '세계 밖으로 떨어졌습니다', null, 0, { raw: true, type: 'void' });
 
     this.updateStats(dt);
   }
@@ -209,7 +255,7 @@ class Player {
   updateStats(dt) {
     if (this.hurtTime > 0) this.hurtTime -= dt;
     if (this.invuln > 0) this.invuln -= dt;
-    if (this.game.mode !== 'survival') { this.health = 20; this.hunger = 20; this.air = 15; this.effects = {}; return; }
+    if (this.game.mode !== 'survival') { this.health = 20; this.hunger = 20; this.air = 15; this.effects = {}; this.fire = 0; return; }
     const T = this.timers, E = this.effects;
     const diff = this.game.difficulty;
     // status effects
@@ -219,6 +265,12 @@ class Player {
       if (E.poison <= 0) delete E.poison;
     }
     if (E.hunger > 0) { E.hunger -= dt; this.exhaustion += 0.1 * dt; if (E.hunger <= 0) delete E.hunger; }
+    // wither (a wither skeleton's hit): 1 damage every 2 seconds, and it can kill
+    if (E.wither > 0) {
+      E.wither -= dt; T.wither = (T.wither || 0) + dt;
+      if (T.wither >= 2) { T.wither = 0; this.damage(1, '말라 죽었습니다', null, 0, { raw: true, type: 'wither' }); }
+      if (E.wither <= 0) delete E.wither;
+    }
     // peaceful: health and hunger refill on their own
     if (diff === 0) {
       T.peace += dt;
@@ -238,10 +290,11 @@ class Player {
       T.starve += dt;
       // starvation stops at 10 HP on easy, 1 HP on normal, and can kill on hard
       const floor = diff === 1 ? 10 : diff === 2 ? 1 : 0;
-      if (T.starve >= 4) { T.starve = 0; if (this.health > floor) this.damage(1, '굶주렸습니다', null, 0, RAW); }
+      if (T.starve >= 4) { T.starve = 0; if (this.health > floor) this.damage(1, '굶주렸습니다', null, 0, { raw: true, type: 'starve' }); }
     } else T.starve = 0;
     if (this.headInWater) {
-      this.air -= dt;
+      // respiration: air lasts (level + 1) times as long
+      this.air -= dt / (1 + enchLevel(this.game.inventory.armor[0], 'respiration'));
       if (this.air <= 0) {
         this.air = 0;
         T.drown += dt;
@@ -250,20 +303,53 @@ class Player {
     } else { this.air = Math.min(15, this.air + dt * 6); T.drown = 0; }
     if (this.inLava) {
       T.lava += dt;
-      if (T.lava >= 0.5) { T.lava = 0; this.damage(4, '용암에 빠졌습니다'); }
+      if (T.lava >= 0.5) { T.lava = 0; this.damage(4, '용암에 빠졌습니다', null, 0, { type: 'fire' }); }
+      this.setFire(15);
     } else T.lava = 0.5;
+    // standing in fire (soul fire burns hotter); magma blocks burn the feet
+    if (this.inFire) {
+      this.setFire(8);
+      T.infire = (T.infire || 0) + dt;
+      if (T.infire >= 0.5) { T.infire = 0; this.damage(this.inFire, '불에 타 죽었습니다', null, 0, { type: 'fire' }); }
+    } else T.infire = 0.5;
+    if (this.onGround && this.under === B.MAGMA) {
+      T.magma = (T.magma || 0) + dt;
+      if (T.magma >= 1) { T.magma = 0; this.damage(1, 'X그마 블록 위에서 화상을 입었습니다', null, 0, { type: 'fire' }); }
+    } else T.magma = 0;
+    // burning: lava sets players on fire like the original; water and rain put it out
+    if (this.fire > 0) {
+      this.fire -= dt;
+      if (this.inWater || (this.game.weather.rain > 0.3 && this.game.weather.exposure >= 1 && !inNether(this.pos.x))) this.fire = 0;
+      T.burn = (T.burn || 0) + dt;
+      if (T.burn >= 1) { T.burn = 0; if (!this.inLava) this.damage(1, '불에 타 죽었습니다', null, 0, { raw: true, type: 'fire' }); }
+    }
+  }
+
+  // fire protection makes burning shorter
+  setFire(sec) {
+    let fp = 0;
+    for (const s of this.game.inventory.armor) fp = Math.max(fp, enchLevel(s, 'fire_protection'));
+    this.fire = Math.max(this.fire, sec * (1 - 0.15 * fp));
   }
 
   // src: {x,z} of the attacker for knockback, kb: knockback speed
   // opt.raw: armour doesn't help (falling, drowning, starving, the void)
+  // opt.type: what hurt (melee, projectile, explosion, fire, fall, void, starve) for protection enchantments;
+  // opt.by: the mob that did it (the player's tamed wolves go for it); opt.fire: seconds to burn
   damage(n, cause, src, kb, opt) {
     if (this.game.mode !== 'survival' || n <= 0 || this.health <= 0) return false;
     if (this.invuln > 0 && n < 100) return false;
+    const inv = this.game.inventory;
     if (!(opt && opt.raw)) {
-      const inv = this.game.inventory, broke = inv.damageArmor(n);
+      const broke = inv.damageArmor(n);
       n = armorReduce(n, inv.armorPoints(), inv.armorToughness());
       if (broke.length) { Sound.break('metal'); this.game.ui.toast(`${broke.join(', ')}이(가) 부서졌습니다!`); }
     }
+    n *= protectionFactor(inv.armor, (opt && opt.type) || 'melee');
+    if (opt && opt.by && this.game.mobs) this.game.mobs.ownerHurt(this, opt.by);
+    if (opt && opt.fire) this.setFire(opt.fire);
+    if (opt && opt.effect) this.effects[opt.effect[0]] = Math.max(this.effects[opt.effect[0]] || 0, opt.effect[1]);
+    if (this.sleep) this.game.wake();
     this.health = Math.max(0, this.health - n);
     if (this.health > 0 && this.health < 0.5) this.health = 0.5;
     if (src) {
@@ -283,17 +369,20 @@ class Player {
   }
 
   eat(food) {
+    if (food.milk) { this.effects = {}; return; }   // milk clears every effect
     this.hunger = Math.min(20, this.hunger + food.hunger);
     this.saturation = Math.min(this.hunger, this.saturation + food.sat);
     if (food.heal) this.health = Math.min(20, this.health + food.heal);
     if (food.effect && Math.random() < food.chance) this.effects[food.effect] = food.time;
+    if (food.effects) for (const [e, t] of food.effects) this.effects[e] = Math.max(this.effects[e] || 0, t);
   }
 
   respawn() {
     this.pos.copy(this.spawn);
     this.vel.set(0, 0, 0);
     this.health = 20; this.hunger = 20; this.saturation = 5; this.exhaustion = 0; this.air = 15;
-    this.fallPeak = null; this.flying = false; this.effects = {};
+    this.fallPeak = null; this.flying = false; this.effects = {}; this.fire = 0; this.sleep = null; this.portalT = 0; this.portalCool = false;
+    this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0;
   }
 
   toJSON() {
@@ -301,6 +390,7 @@ class Player {
       x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch,
       health: this.health, hunger: this.hunger, saturation: this.saturation, exhaustion: this.exhaustion,
       air: this.air, flying: this.flying, spawn: [this.spawn.x, this.spawn.y, this.spawn.z], effects: this.effects,
+      xp: [this.xpLevel, Math.round(this.xpProgress * 1000) / 1000, this.xpTotal], eseed: this.enchSeed, bed: this.bed, fire: this.fire > 0 ? this.fire : undefined,
     };
   }
 
@@ -311,5 +401,9 @@ class Player {
     this.exhaustion = o.exhaustion || 0; this.air = o.air ?? 15; this.flying = !!o.flying;
     if (o.spawn) this.spawn.set(o.spawn[0], o.spawn[1], o.spawn[2]);
     this.effects = Object.assign({}, o.effects || {});
+    if (Array.isArray(o.xp)) { this.xpLevel = o.xp[0] | 0; this.xpProgress = +o.xp[1] || 0; this.xpTotal = o.xp[2] | 0; }
+    if (o.eseed !== undefined) this.enchSeed = o.eseed | 0;
+    this.bed = Array.isArray(o.bed) ? o.bed : null;
+    this.fire = o.fire || 0;
   }
 }

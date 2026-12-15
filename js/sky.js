@@ -143,8 +143,8 @@ class Sky {
   }
 
   // t in [0,1): 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight
-  // wx: weather levels { rain, thunder, flash } (0..1)
-  update(t, camPos, dt, renderDist, underwater, wx) {
+  // wx: weather levels { rain, thunder, flash } (0..1); nether: the Nether's fog colour [r, g, b] there (no sky at all)
+  update(t, camPos, dt, renderDist, underwater, wx, nether) {
     const rain = wx ? wx.rain : 0, thunder = wx ? wx.thunder : 0, flash = wx ? wx.flash : 0;
     const ang = t * Math.PI * 2;
     const s = Math.sin(ang);
@@ -203,6 +203,12 @@ class Sky {
     this.clouds.visible = !!this.showClouds;
 
     this.fogColor = underwater ? new THREE.Color(0x14306a).multiplyScalar(0.4 + this.daylight * 0.6) : this.horizon.clone();
+    if (nether) {
+      const c = new THREE.Color(nether[0], nether[1], nether[2]);
+      u.top.value.copy(c); u.horizon.value.copy(c); u.bottom.value.copy(c); u.glowAmt.value = 0;
+      this.sun.visible = this.moon.visible = false; this.starMat.opacity = 0; this.clouds.visible = false;
+      if (!underwater) this.fogColor = c;
+    }
     cu.fogColor.value.copy(this.fogColor);
     cu.fogNear.value = renderDist * CS * 0.9;
     cu.fogFar.value = renderDist * CS * 2.6;

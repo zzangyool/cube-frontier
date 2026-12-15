@@ -294,3 +294,62 @@ table.keys td:first-child { color: #ffe070; font-weight: 800; width: 40%; white-
 .sg-sub { color: #9a9a9a; overflow: hidden; text-overflow: ellipsis; }
 .sg-help { color: #777; font-size: 11px; padding: 3px 8px 1px; border-top: 1px solid #333; margin-top: 2px; }
 #chat-input { pointer-events: auto; background: rgba(0, 0, 0, 0.6); border: 2px solid #aaa; color: #fff; font-size: 15px; padding: 6px 8px; outline: none; font-family: inherit; }
+
+/* ===== experience, sleeping, burning ===== */
+#xp-row { position: relative; height: 9px; margin: 1px 2px 4px; }
+#xp-bar { height: 7px; margin-top: 2px; background: #202020; border: 1px solid #000; box-shadow: inset 0 0 0 1px #3a3a3a; }
+#xp-fill { height: 100%; width: 0; background: linear-gradient(#b4ff5c, #5fbf1e); box-shadow: inset 0 -2px 0 #3d8a12; }
+#xp-level { position: absolute; left: 50%; top: -15px; transform: translateX(-50%); font: 800 15px Consolas, monospace; color: #80ff20;
+  text-shadow: 1px 0 0 #000, -1px 0 0 #000, 0 1px 0 #000, 0 -1px 0 #000, 2px 2px 0 #102000; }
+#fire-overlay { position: absolute; inset: 0; opacity: 0; transition: opacity 0.2s;
+  background: radial-gradient(ellipse at 50% 120%, rgba(255, 150, 20, 0.75) 0%, rgba(255, 80, 0, 0.35) 40%, rgba(255, 60, 0, 0) 70%); animation: flicker 0.3s infinite alternate; }
+@keyframes flicker { from { filter: brightness(1); } to { filter: brightness(1.25); } }
+#sleep-overlay { position: absolute; inset: 0; background: #05060d; opacity: 0; transition: opacity 0.3s; display: flex; align-items: flex-end; justify-content: center; }
+#sleep-overlay div { margin-bottom: 28vh; font-size: 18px; font-weight: 800; color: #ddd; text-shadow: 2px 2px 0 #000; }
+
+/* enchanted items shimmer */
+.glint { position: absolute; inset: 3px; pointer-events: none; -webkit-mask-size: 100% 100%; mask-size: 100% 100%; image-rendering: pixelated;
+  background: linear-gradient(115deg, rgba(160, 90, 255, 0) 20%, rgba(190, 120, 255, 0.7) 40%, rgba(160, 90, 255, 0) 60%) 0 0 / 300% 300%, rgba(140, 70, 230, 0.22);
+  animation: glint 2.6s linear infinite; mix-blend-mode: screen; }
+@keyframes glint { from { background-position: 100% 0, 0 0; } to { background-position: -50% 0, 0 0; } }
+#tooltip .tt-ench { font-size: 12px; color: #b8b8b8; font-weight: 400; }
+#tooltip .tt-aqua { color: #6ff; }
+#tooltip .tt-bad { font-size: 12px; color: #f66; font-weight: 400; }
+
+/* ===== enchanting table ===== */
+.ench-row { display: flex; gap: 14px; align-items: flex-start; }
+.ench-slots { display: flex; gap: 4px; margin-top: 6px; }
+.slot.lapis-slot { background: #7f8bb0; }
+.ench-opts { display: flex; flex-direction: column; gap: 3px; }
+.ench-opt { width: 300px; height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 8px; cursor: pointer; background: #8a7a6a; color: #4a3f36;
+  box-shadow: inset 2px 2px 0 #b8a898, inset -2px -2px 0 #5a4c40; font-size: 13px; font-weight: 700; }
+.ench-opt.empty { background: #8b8b8b; box-shadow: inset 2px 2px 0 #373737, inset -2px -2px 0 #fff; cursor: default; }
+.ench-opt.ok { background: #a8936e; color: #2a1f16; }
+.ench-opt.ok:hover { background: #c2ab80; }
+.eo-lapis { color: #3550c0; font-size: 11px; min-width: 30px; }
+.eo-name { flex: 1; font-family: 'Malgun Gothic', sans-serif; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.eo-cost { color: #4ab82a; font: 800 15px Consolas, monospace; text-shadow: 1px 1px 0 #1a3a0a; }
+.ench-opt:not(.ok) .eo-cost { color: #6a4a40; text-shadow: none; }
+.ench-info { font-size: 12px; color: #555; margin-top: 8px; max-width: 396px; }
+
+/* ===== villager trading ===== */
+.vxp { height: 6px; background: #555; border: 1px solid #333; margin: -4px 0 8px; width: 396px; }
+.vxp > div { height: 100%; width: 0; background: #7ce03a; }
+.trade-list { display: flex; flex-direction: column; gap: 3px; max-height: 34vh; overflow-y: auto; width: 396px; }
+.trade-row { display: flex; align-items: center; gap: 4px; padding: 2px 6px; cursor: pointer; background: #b0b0b0; box-shadow: inset 2px 2px 0 #e0e0e0, inset -2px -2px 0 #6a6a6a; }
+.trade-row:hover { background: #c8d8b8; }
+.trade-row.cant { background: #c4a0a0; }
+.trade-row.out { background: #9a8a8a; opacity: 0.7; }
+.tslot { width: 44px; height: 44px; position: relative; background: #8b8b8b; box-shadow: inset 2px 2px 0 #373737, inset -2px -2px 0 #fff; flex: none; }
+.tslot.empty { background: transparent; box-shadow: none; }
+.tarrow { width: 40px; text-align: center; font-size: 20px; font-weight: 900; color: #3a3a3a; }
+.trade-row.out .tarrow { color: #a00; }
+.tuses { margin-left: auto; font-size: 12px; font-weight: 800; color: #3a3a3a; }
+
+/* nether portal: a purple swirl while it pulls the player in; a curtain while the other side loads */
+#portal-overlay { position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(150, 60, 230, 0.35) 0%, rgba(90, 20, 170, 0.75) 70%, rgba(50, 0, 110, 0.9) 100%);
+  animation: portal-swirl 3s linear infinite; }
+@keyframes portal-swirl { 0% { filter: hue-rotate(0deg); } 50% { filter: hue-rotate(25deg); } 100% { filter: hue-rotate(0deg); } }
+#travel-overlay { position: absolute; inset: 0; background: radial-gradient(ellipse at center, #3a0f5c 0%, #12041f 75%); display: flex; align-items: center; justify-content: center; }
+#travel-overlay div { font-size: 22px; font-weight: 800; color: #e8dcff; text-shadow: 2px 2px 0 #000; }
