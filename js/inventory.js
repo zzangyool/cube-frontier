@@ -208,6 +208,12 @@ function initRecipes() {
   shapeless(I.FIRE_CHARGE, 3, [I.BLAZE_POWDER, I.COAL, I.GUNPOWDER]);
   shaped(I.GOLD_INGOT, 1, ['###', '###', '###'], { '#': I.GOLD_NUGGET });
   shapeless(I.GOLD_NUGGET, 9, [I.GOLD_INGOT]);
+  // the End and strongholds
+  shapeless(I.ENDER_EYE, 1, [I.ENDER_PEARL, I.BLAZE_POWDER]);
+  shaped(I.END_CRYSTAL, 1, ['GGG', 'GEG', 'GTG'], { G: B.GLASS, E: I.ENDER_EYE, T: I.GHAST_TEAR });
+  shaped(B.IRON_BARS, 16, ['III', 'III'], { I: I.IRON_INGOT });
+  shaped(B.STONE_BRICK_STAIRS, 4, ['#..', '##.', '###'], { '#': [B.STONE_BRICKS, B.MOSSY_STONE_BRICKS, B.CRACKED_STONE_BRICKS] });
+  shapeless(B.MOSSY_STONE_BRICKS, 1, [B.STONE_BRICKS, B.MOSSY_COBBLE]);
 }
 
 const keyIds = v => (Array.isArray(v) ? v : [v]);
@@ -291,7 +297,7 @@ function initSmelting() {
   for (const [a, b, xp] of [[B.SAND, B.GLASS, 0.1], [B.COBBLE, B.STONE, 0.1], [B.IRON_ORE, I.IRON_INGOT, 0.7], [B.GOLD_ORE, I.GOLD_INGOT, 1],
     [B.CLAY, B.BRICKS, 0.3], [B.LOG, I.COAL, 0.15], [I.RAW_PORK, I.COOKED_PORK, 0.35], [I.RAW_BEEF, I.STEAK, 0.35], [I.RAW_MUTTON, I.COOKED_MUTTON, 0.35],
     [I.POTATO, I.BAKED_POTATO, 0.35], [I.RAW_CHICKEN, I.COOKED_CHICKEN, 0.35], [I.RAW_COD, I.COOKED_COD, 0.35], [I.RAW_SALMON, I.COOKED_SALMON, 0.35],
-    [B.NETHERRACK, I.NETHER_BRICK, 0.1], [B.QUARTZ_ORE, I.QUARTZ, 0.2], [B.NETHER_GOLD_ORE, I.GOLD_INGOT, 1]]) {
+    [B.NETHERRACK, I.NETHER_BRICK, 0.1], [B.QUARTZ_ORE, I.QUARTZ, 0.2], [B.NETHER_GOLD_ORE, I.GOLD_INGOT, 1], [B.STONE_BRICKS, B.CRACKED_STONE_BRICKS, 0.1]]) {
     SMELT.push({ in: a, out: b });
     SMELT_XP[b] = xp;
   }

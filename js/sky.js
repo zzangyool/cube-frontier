@@ -92,6 +92,28 @@ class Sky {
     this.clouds.renderOrder = 5;
     scene.add(this.clouds);
     this.cloudOffset = 0;
+
+    // the End's sky: a dark box of drifting purple-grey murk, the same in every direction
+    const et = new THREE.CanvasTexture(this.endSkyCanvas());
+    et.wrapS = et.wrapT = THREE.RepeatWrapping; et.repeat.set(3, 3);
+    et.magFilter = THREE.NearestFilter; et.minFilter = THREE.NearestFilter;
+    this.endSky = new THREE.Mesh(new THREE.BoxGeometry(500, 500, 500),
+      new THREE.MeshBasicMaterial({ map: et, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false }));
+    this.endSky.renderOrder = -10; this.endSky.frustumCulled = false; this.endSky.visible = false;
+    this.group.add(this.endSky);
+  }
+
+  endSkyCanvas() {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const ctx = c.getContext('2d'), img = ctx.createImageData(64, 64), rng = mulberry32(31), n = new SimplexNoise(77);
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+      const ax = x / 64 * Math.PI * 2, ay = y / 64 * Math.PI * 2;
+      const v = n.noise3D(Math.cos(ax) * 1.3, Math.sin(ax) * 1.3 + Math.cos(ay) * 1.3, Math.sin(ay) * 1.3) * 0.5 + 0.5;
+      const k = 18 + v * 22 + rng() * 6, i = (y * 64 + x) * 4;
+      img.data[i] = k * 0.95; img.data[i + 1] = k * 0.78; img.data[i + 2] = k * 1.05; img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
   }
 
   sunCanvas() {
@@ -143,8 +165,9 @@ class Sky {
   }
 
   // t in [0,1): 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight
-  // wx: weather levels { rain, thunder, flash } (0..1); nether: the Nether's fog colour [r, g, b] there (no sky at all)
-  update(t, camPos, dt, renderDist, underwater, wx, nether) {
+  // wx: weather levels { rain, thunder, flash } (0..1); nether: the Nether's fog colour [r, g, b] there (no sky at all);
+  // end: in the End (its own dark sky, no sun, moon, stars or clouds)
+  update(t, camPos, dt, renderDist, underwater, wx, nether, end) {
     const rain = wx ? wx.rain : 0, thunder = wx ? wx.thunder : 0, flash = wx ? wx.flash : 0;
     const ang = t * Math.PI * 2;
     const s = Math.sin(ang);
@@ -206,6 +229,13 @@ class Sky {
     if (nether) {
       const c = new THREE.Color(nether[0], nether[1], nether[2]);
       u.top.value.copy(c); u.horizon.value.copy(c); u.bottom.value.copy(c); u.glowAmt.value = 0;
+      this.sun.visible = this.moon.visible = false; this.starMat.opacity = 0; this.clouds.visible = false;
+      if (!underwater) this.fogColor = c;
+    }
+    this.endSky.visible = !!end;
+    this.dome.visible = !end;
+    if (end) {
+      const c = new THREE.Color(END_FOG[0], END_FOG[1], END_FOG[2]);
       this.sun.visible = this.moon.visible = false; this.starMat.opacity = 0; this.clouds.visible = false;
       if (!underwater) this.fogColor = c;
     }

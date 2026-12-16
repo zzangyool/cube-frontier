@@ -258,9 +258,32 @@ function meshChunk(world, chunk) {
           // the blanket and pillow are drawn turned the way the bed faces
           emitBox(geoOpaque, lx, y, lz, i, top, shapeBoxes(b)[0], B_FACES[b], BLOCKS[b].facing);
         } else if (rt === R_PORTAL) {
-          // a 4 px thick glowing pane; no faces between two cells of the same portal
-          const box = BLOCKS[b].axis ? [6 / 16, 0, 0, 10 / 16, 1, 1] : [0, 0, 6 / 16, 1, 1, 10 / 16];
-          emitBox(geoTrans, lx, y, lz, i, top, box, B_FACES[b], undefined, b, EMISSIVE);
+          // a 4 px thick glowing pane; no faces between two cells of the same portal. An X더 포탈 is a flat
+          // sheet three quarters up the cell, a gateway a whole glowing cube.
+          const ax = BLOCKS[b].axis;
+          if (ax >= 2) emitBox(geoOpaque, lx, y, lz, i, top, ax === 2 ? [0, 11 / 16, 0, 1, 12 / 16, 1] : [0, 0, 0, 1, 1, 1], B_FACES[b], undefined, b, EMISSIVE);
+          else emitBox(geoTrans, lx, y, lz, i, top, ax ? [6 / 16, 0, 0, 10 / 16, 1, 1] : [0, 0, 6 / 16, 1, 1, 10 / 16], B_FACES[b], undefined, b, EMISSIVE);
+        } else if (rt === R_PANE) {
+          // iron bars: a thin post, and a thin pane towards every neighbouring pane or solid block
+          const tiles = B_FACES[b];
+          emitBox(geoOpaque, lx, y, lz, i, top, [7 / 16, 0, 7 / 16, 9 / 16, 1, 9 / 16], tiles);
+          for (let f = 0; f < 4; f++) {
+            const nb = rBlocks[i + (f === 0 ? -RW : f === 1 ? 1 : f === 2 ? RW : -1)];
+            if (B_RENDER[nb] !== R_PANE && !(B_OPAQUE[nb] && B_SOLID[nb])) continue;
+            emitBox(geoOpaque, lx, y, lz, i, top, rotBox([7 / 16, 0, 0, 9 / 16, 1, 7 / 16], f), tiles);
+          }
+        } else if (rt === R_CHORUS) {
+          // a chorus stem: a core, and an arm towards every chorus block around it (and down onto end stone)
+          const tiles = B_FACES[b], lo = 3 / 16, hi = 13 / 16;
+          emitBox(geoOpaque, lx, y, lz, i, top, [lo, lo, lo, hi, hi, hi], tiles);
+          for (let f = 0; f < 6; f++) {
+            const ny = f === 2 ? y + 1 : f === 3 ? y - 1 : y;
+            if (ny < 0 || ny > top) continue;
+            const nb = rBlocks[i + FACE_OFF[f]];
+            if (!(BLOCKS[nb] && BLOCKS[nb].chorus) && !(f === 3 && nb === B.END_STONE)) continue;
+            const arm = [[hi, lo, lo, 1, hi, hi], [0, lo, lo, lo, hi, hi], [lo, hi, lo, hi, 1, hi], [lo, 0, lo, hi, lo, hi], [lo, lo, hi, hi, hi, 1], [lo, lo, 0, hi, hi, lo]][f];
+            emitBox(geoOpaque, lx, y, lz, i, top, arm, tiles);
+          }
         } else if (rt === R_FIRE) {
           emitFire(geoOpaque, lx, y, lz, i, B_FACES[b][0]);
         }

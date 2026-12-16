@@ -61,6 +61,17 @@ class UI {
   }
   isSettingsOpen() { return !$('screen-settings').classList.contains('hidden'); }
   showHUD() { this.hudVisible = true; $('hud').classList.remove('hidden'); this.updateModeUI(); }
+  // the boss bar at the top of the screen: a name and how much health is left (name null: hidden)
+  setBoss(name, frac) {
+    const el = $('boss-bar');
+    if (!el) return;
+    const show = !!name;
+    if (show !== this._bossShown) { this._bossShown = show; el.classList.toggle('hidden', !show); }
+    if (!show) return;
+    if (this._bossName !== name) { this._bossName = name; $('boss-name').textContent = name; }
+    const w = Math.round(clamp(frac, 0, 1) * 1000) / 10 + '%';
+    if (this._bossW !== w) { this._bossW = w; $('boss-fill').style.width = w; }
+  }
   // mode badge; spectators see no hotbar, bars or crosshair
   updateModeUI() {
     const m = this.g.mode;
@@ -564,7 +575,7 @@ class UI {
     if (tw !== this._travelShown) { this._travelShown = tw; tr.classList.toggle('hidden', !tw); }
     if (tw) {
       const t = g.travelTo && performance.now() - g.travelTo.t < 20000 ? g.travelTo.kind : null;
-      const msg = t === 'nether' ? 'X더로 들어가는 중...' : t === 'overworld' ? '오버월드로 돌아가는 중...' : '지형을 불러오는 중...';
+      const msg = t === 'nether' ? 'X더로 들어가는 중...' : t === 'end' ? 'X드로 들어가는 중...' : t === 'overworld' ? '오버월드로 돌아가는 중...' : '지형을 불러오는 중...';
       if (tr._msg !== msg) { tr._msg = msg; tr.firstChild.textContent = msg; }
     }
     // falling asleep: the screen fades to dark
@@ -630,11 +641,11 @@ class UI {
         for (const c of w.chunks.values()) if (c.meshed) meshed++;
         const hrs = Math.floor(((g.time * 24) + 6) % 24), mins = Math.floor((g.time * 24 * 60) % 60);
         const t = g.target;
-        const nether = inNether(pos.x), sx = shownX(pos.x), sbx = Math.floor(sx);
-        const other = nether ? `오버월드 기준 ${Math.floor(sx * 8)} ${Math.floor(pos.z * 8)}` : `X더 기준 ${Math.floor(pos.x / 8)} ${Math.floor(pos.z / 8)}`;
+        const dim = dimOf(pos.x), sx = shownX(pos.x), sbx = Math.floor(sx);
+        const other = dim === 'nether' ? `  (오버월드 기준 ${Math.floor(sx * 8)} ${Math.floor(pos.z * 8)})` : dim === 'overworld' ? `  (X더 기준 ${Math.floor(pos.x / 8)} ${Math.floor(pos.z / 8)})` : '';
         $('debug').textContent =
           `Cube Frontier  ${g.fps} fps\n` +
-          `차원: ${nether ? 'X더' : '오버월드'}  (${other})\n` +
+          `차원: ${dim === 'nether' ? 'X더' : dim === 'end' ? 'X드' : '오버월드'}${other}\n` +
           `XYZ: ${sx.toFixed(2)} / ${pos.y.toFixed(2)} / ${pos.z.toFixed(2)}\n` +
           `블록: ${sbx} ${by} ${bz}  청크: ${sbx >> 4} ${bz >> 4}\n` +
           `방향: ${facing}\n` +

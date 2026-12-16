@@ -39,6 +39,8 @@ class Player {
     this.bed = null;                     // [x, y, z] of the bed (head half) this player respawns at
     this.sleep = null;                   // { x, y, z, t } while lying in a bed
     this.inPortal = false; this.portalT = 0; this.portalCool = false;   // standing in a nether portal (and for how long)
+    this.inEndPortal = false; this.inGateway = false;                     // in an X더 포탈 / an X드 관문
+    this.inWeb = false;                                                   // caught in a cobweb
     this.inFire = 0;                     // 1: touching fire, 2: soul fire
     this.under = 0;                      // the block underfoot
   }
@@ -137,18 +139,27 @@ class Player {
     this.headInLava = isLava(eb);
     // flowing water carries the player along
     this.flow = water ? fluidFlow(w, Math.floor(p.x), Math.floor(p.y + 0.1), Math.floor(p.z)) || fluidFlow(w, Math.floor(p.x), Math.floor(p.y + 1), Math.floor(p.z)) : null;
-    // nether portals and fire the body touches, and the block underfoot (soul sand, magma)
-    let portal = false, fire = 0;
+    // portals, fire and cobwebs the body touches, and the block underfoot (soul sand, magma)
+    let portal = false, fire = 0, endPortal = false, gateway = false, web = false;
     const h2 = P_W / 2;
     for (let y = Math.floor(p.y); y <= Math.floor(p.y + P_H - 0.01); y++)
       for (let z = Math.floor(p.z - h2); z <= Math.floor(p.z + h2 - 1e-7); z++)
         for (let x = Math.floor(p.x - h2); x <= Math.floor(p.x + h2 - 1e-7); x++) {
           const b = w.getBlock(x, y, z);
           if (b <= 0) continue;
-          if (BLOCKS[b].portal) portal = true;
-          else if (BLOCKS[b].fire) fire = Math.max(fire, BLOCKS[b].fire);
+          const d = BLOCKS[b];
+          if (d.portal) portal = true;
+          else if (d.fire) fire = Math.max(fire, d.fire);
+          else if (d.endPortal) { if (p.y < y + 0.75) endPortal = true; }   // (the sheet lies three quarters up its cell)
+          else if (d.gateway) gateway = true;
+          else if (d.web) web = true;
         }
-    this.inPortal = portal; this.inFire = fire;
+    // a gateway's opening is only one block high: walking up against it is enough
+    if (!gateway) for (const [ox, oz] of [[h2 + 0.08, 0], [-h2 - 0.08, 0], [0, h2 + 0.08], [0, -h2 - 0.08]]) {
+      const b = w.getBlock(Math.floor(p.x + ox), Math.floor(p.y + 0.1), Math.floor(p.z + oz));
+      if (b > 0 && BLOCKS[b].gateway) gateway = true;
+    }
+    this.inPortal = portal; this.inFire = fire; this.inEndPortal = endPortal; this.inGateway = gateway; this.inWeb = web;
     this.under = w.getBlock(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
   }
 
@@ -177,6 +188,7 @@ class Player {
     if (this.inWater && !this.flying) speed *= 0.5;
     if (this.inLava && !this.flying) speed *= 0.35;
     if (this.onGround && !this.flying && this.under === B.SOUL_SAND) speed *= 0.45;   // soul sand drags at the feet
+    if (this.inWeb && !spectator) speed *= 0.2;                                         // a cobweb holds on
     const k = this.flying ? 8 : (this.onGround ? 14 : (this.inWater ? 6 : 2.5));
     const a = Math.min(1, k * dt);
     const cur = this.flow && !this.flying ? 2.4 : 0;
@@ -199,6 +211,7 @@ class Player {
     } else {
       this.vel.y -= GRAVITY * dt;
       if (this.vel.y < -60) this.vel.y = -60;
+      if (this.inWeb) { this.vel.y = clamp(this.vel.y, -1.2, 1.5); this.fallPeak = null; }
       if (input.jump && this.onGround) {
         this.vel.y = JUMP_V;
         this.addExhaustion(this.sprinting ? 0.2 : 0.05);
@@ -214,8 +227,9 @@ class Player {
       this.pos.y = clamp(this.pos.y, -10, CH + 40);
       this.onGround = false; this.collidedH = false;
     } else this.onGround = this.move(this.vel.x * dt, this.vel.y * dt, this.vel.z * dt);
-    // the edge of the world: the overworld stops long before the Nether begins
-    const xmin = inNether(this.pos.x) ? NETHER_EDGE + 100 : -WORLD_EDGE, xmax = inNether(this.pos.x) ? NETHER_X + WORLD_EDGE : WORLD_EDGE;
+    // the edge of the world: the overworld stops long before the Nether (east) or the End (west) begins
+    const xmin = inNether(this.pos.x) ? NETHER_EDGE + 100 : inEnd(this.pos.x) ? END_X - END_R : -WORLD_EDGE;
+    const xmax = inNether(this.pos.x) ? NETHER_X + WORLD_EDGE : inEnd(this.pos.x) ? END_X + END_R : WORLD_EDGE;
     if (this.pos.x < xmin || this.pos.x > xmax) { this.pos.x = clamp(this.pos.x, xmin, xmax); this.vel.x = 0; }
     if (Math.abs(this.pos.z) > WORLD_EDGE) { this.pos.z = clamp(this.pos.z, -WORLD_EDGE, WORLD_EDGE); this.vel.z = 0; }
     if (this.flying && this.onGround && !creative) this.flying = false;
@@ -319,7 +333,7 @@ class Player {
     // burning: lava sets players on fire like the original; water and rain put it out
     if (this.fire > 0) {
       this.fire -= dt;
-      if (this.inWater || (this.game.weather.rain > 0.3 && this.game.weather.exposure >= 1 && !inNether(this.pos.x))) this.fire = 0;
+      if (this.inWater || (this.game.weather.rain > 0.3 && this.game.weather.exposure >= 1 && hasWeather(this.pos.x))) this.fire = 0;
       T.burn = (T.burn || 0) + dt;
       if (T.burn >= 1) { T.burn = 0; if (!this.inLava) this.damage(1, '불에 타 죽었습니다', null, 0, { raw: true, type: 'fire' }); }
     }
@@ -375,6 +389,7 @@ class Player {
     if (food.heal) this.health = Math.min(20, this.health + food.heal);
     if (food.effect && Math.random() < food.chance) this.effects[food.effect] = food.time;
     if (food.effects) for (const [e, t] of food.effects) this.effects[e] = Math.max(this.effects[e] || 0, t);
+    if (food.chorus) this.game.chorusTeleport();
   }
 
   respawn() {

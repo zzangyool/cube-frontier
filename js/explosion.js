@@ -157,7 +157,7 @@ function explode(game, x, y, z, power, source, opts) {
     const l = d || 1;
     return { impact, nx: dx / l, ny: dy / l, nz: dz / l, dmg: Math.floor((impact * impact + impact) / 2 * 7 * R + 1) };
   };
-  const cause = { tnt: 'TNT에 날아갔습니다', creeper: 'X리퍼에게 폭파당했습니다', ghast: 'X스트의 화염구에 맞았습니다', bed: '침대가 폭발했습니다' }[source] || '폭발에 휘말렸습니다';
+  const cause = { tnt: 'TNT에 날아갔습니다', creeper: 'X리퍼에게 폭파당했습니다', ghast: 'X스트의 화염구에 맞았습니다', bed: '침대가 폭발했습니다', crystal: 'X드 수정 폭발에 휘말렸습니다' }[source] || '폭발에 휘말렸습니다';
   // players: this one and LAN friends (their own game applies the push and the damage)
   for (const p of game.allPlayers()) {
     const local = p === game.player;

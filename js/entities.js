@@ -9,7 +9,7 @@ function blockItemGeometry(id) {
   if (_itemGeoCache[id]) return _itemGeoCache[id];
   const r = B_RENDER[id];
   let g;
-  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE) {
     g = null; // rendered as flat icon
   } else {
     g = new THREE.BoxGeometry(1, 1, 1);
@@ -60,6 +60,7 @@ function makeItemMesh(id, atlasTex) {
 let WORLD_AMBIENT = 0.06;
 function lightBrightness(world, x, y, z, daylight) {
   const l = world.getLight(Math.floor(x), Math.floor(y), Math.floor(z));
+  if (x <= END_EDGE) daylight = END_LIGHT;   // the End's sky light never changes
   const sky = Math.pow(0.8, 15 - (l >> 4)) * daylight;
   const blk = (l & 15) ? Math.pow(0.8, 15 - (l & 15)) : 0;
   return Math.max(WORLD_AMBIENT, sky, blk);
@@ -88,6 +89,7 @@ class ItemEntity {
     const p = this.pos, v = this.vel;
     // chunk not loaded (far away): freeze instead of colliding with "solid" unknown space
     if (!w.getChunk(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4)) return this.age < 300;
+    if (p.y < -40) return false;   // fell into the End's void
     const inWater = isWater(w.getBlock(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)));
     v.y -= (inWater ? 4 : 20) * dt;
     if (inWater) {

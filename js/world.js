@@ -43,6 +43,8 @@ class World {
     this._last = null;
     this.villages = new VillageGen(this);
     this.nether = new NetherGen(this);
+    this.end = new EndGen(this);
+    this.strongholds = new StrongholdGen(this);
   }
 
   getChunk(cx, cz) {
@@ -54,7 +56,7 @@ class World {
   }
 
   getBlock(x, y, z) {
-    if (y < 0) return B.BEDROCK;
+    if (y < 0) return x <= END_EDGE ? B.AIR : B.BEDROCK;   // under the End there's only the void
     if (y >= CH) return B.AIR;
     const c = this.getChunk(x >> 4, z >> 4);
     if (!c) return -1;
@@ -168,6 +170,7 @@ class World {
 
   biomeName(x, z) {
     if (inNether(x)) return this.nether.biomeName(x, z);
+    if (inEnd(x)) return this.end.biomeName(x, z);
     const c = this.columnInfo(x, z);
     if (c.h < SEA - 1) return c.river > 0.3 ? '강' : '바다';
     if (c.h <= SEA + 1) return '해변';
@@ -180,6 +183,8 @@ class World {
   generate(chunk) {
     // far to the east lies the Nether
     if (inNether(chunk.cx * CS)) { this.nether.generate(chunk); this.applyMods(chunk, chunk.maxY); return; }
+    // far to the west lies the End
+    if (inEnd(chunk.cx * CS)) { this.end.generate(chunk); this.applyMods(chunk, chunk.maxY); return; }
     const b = chunk.blocks;
     const bx = chunk.cx * CS, bz = chunk.cz * CS;
     const rng = mulberry32(hash3i(this.seed, chunk.cx, 77, chunk.cz));
@@ -297,6 +302,8 @@ class World {
       const top = this.villages.build(chunk, villages);
       if (top > maxY) maxY = top;
     }
+    // --- strongholds, deep underground ---
+    this.strongholds.build(chunk);
 
     this.applyMods(chunk, maxY);
   }

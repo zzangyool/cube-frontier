@@ -129,6 +129,15 @@ const LOOT_TABLES = {
     { rolls: [2, 4], items: [[I.DIAMOND, 1, 3, 5], [I.IRON_INGOT, 1, 5, 5], [I.GOLD_INGOT, 1, 3, 15], [I.ARMOR + 2 * 4 + 1, 1, 1, 5], [I.FLINT_AND_STEEL, 1, 1, 5],
       [I.NETHER_WART, 3, 7, 5], [B.OBSIDIAN, 2, 4, 2], [I.GOLD_NUGGET, 3, 9, 8], [I.BLAZE_ROD, 1, 2, 4], ['book', 1, 1, 3]] },
   ],
+  // a stronghold's store room and corridors, and its libraries
+  stronghold: () => [
+    { rolls: [2, 4], items: [[I.ENDER_PEARL, 1, 1, 10], [I.DIAMOND, 1, 3, 3], [I.IRON_INGOT, 1, 5, 10], [I.GOLD_INGOT, 1, 3, 5], [I.BREAD, 1, 3, 15], [I.APPLE, 1, 3, 15],
+      [I.IRON_PICKAXE, 1, 1, 5], [I.IRON_SWORD, 1, 1, 5], [I.ARMOR + 3 * 4 + 1, 1, 1, 5], [I.ARMOR + 3 * 4, 1, 1, 5], [I.ARMOR + 3 * 4 + 2, 1, 1, 5],
+      [I.ARMOR + 3 * 4 + 3, 1, 1, 5], [I.GOLDEN_APPLE, 1, 1, 1], ['book', 1, 1, 1]] },
+  ],
+  library: () => [
+    { rolls: [2, 10], items: [[I.BOOK, 1, 3, 20], [I.PAPER, 2, 7, 20], ['book', 1, 1, 10]] },
+  ],
   village: () => [
     { rolls: [3, 8], items: [[I.DIAMOND, 1, 3, 3], [I.IRON_INGOT, 1, 5, 10], [I.GOLD_INGOT, 1, 3, 5], [I.BREAD, 1, 3, 15], [I.APPLE, 1, 3, 15],
       [I.IRON_PICKAXE, 1, 1, 5], [I.IRON_SWORD, 1, 1, 5], [I.ARMOR + 3 * 4 + 1, 1, 1, 5], [I.ARMOR + 3 * 4, 1, 1, 5], [I.ARMOR + 3 * 4 + 2, 1, 1, 5],

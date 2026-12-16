@@ -10,7 +10,7 @@ const COMMANDS = [
   { name: 'gamemode', alias: ['gm'], args: ['<모드>'], desc: '게임 모드 바꾸기 (G키와 같음)', opts: [() => ['survival', 'creative', 'spectator']] },
   { name: 'time', args: ['set', '<시간>'], desc: '시간 바꾸기 (방장만)', opts: [() => ['set'], () => ['day', 'noon', 'sunset', 'night', 'midnight', '0', '6000', '12000', '18000']] },
   { name: 'weather', args: ['<날씨>'], desc: '날씨 바꾸기 (방장만)', opts: [() => ['clear', 'rain', 'thunder']] },
-  { name: 'locate', args: ['<구조물>'], desc: '가장 가까운 마을(X더에서는 요새) 좌표 찾기', opts: [() => ['village', 'fortress']] },
+  { name: 'locate', args: ['<구조물>'], desc: '가장 가까운 마을·유적(X더에서는 요새) 좌표 찾기', opts: [() => ['village', 'stronghold', 'fortress']] },
   {
     name: 'tp', args: ['<x>', '<y>', '<z>'], desc: '순간이동 (~ = 지금 위치, ~5 = 지금 위치 + 5)',
     opts: [0, 1, 2].map(k => g => ['~', String(Math.floor(k === 0 ? shownX(g.player.pos.x) : g.player.pos.getComponent(k)))]),
@@ -46,7 +46,8 @@ function codeName(code) { const id = codeMap().get(code); return id === 0 ? '공
 // Korean labels shown next to the choices
 const COMMAND_HINTS = {
   survival: '서바이벌', creative: '크리에이티브', spectator: '관전', set: '정하기', day: '아침', noon: '정오', sunset: '해 질 녘', night: '밤',
-  midnight: '자정', 0: '아침', 6000: '정오', 12000: '해 질 녘', 18000: '자정', clear: '맑음', rain: '비', thunder: '뇌우', village: '마을', fortress: 'X더 요새', '~': '지금 위치',
+  midnight: '자정', 0: '아침', 6000: '정오', 12000: '해 질 녘', 18000: '자정', clear: '맑음', rain: '비', thunder: '뇌우', village: '마을', fortress: 'X더 요새',
+  stronghold: '유적 (X더 포탈)', '~': '지금 위치',
 };
 function findCommand(name) {
   name = (name || '').toLowerCase();
@@ -130,6 +131,7 @@ class Game {
     this.hook = null;   // fishing bobber
     this.chests = new Map();
     this.portals = new Portals(this);
+    this.endFight = new EndFight(this);
     this.travelWait = 0;   // > 0: just came through a portal, waiting for the land around to load
 
     // selection outline + crack overlay
@@ -232,6 +234,7 @@ class Game {
     this.chests = new Map(Object.entries(data.chests || {}));
     this.fluids.clear();
     this.portals.load(data.portals);
+    this.endFight.load(data.end);
     this.portalPending = false; this.travelWait = 0; this.travelTo = null;
     this.world.onChange = (x, y, z, id) => {
       this.fluids.onChange(x, y, z);
@@ -282,6 +285,8 @@ class Game {
     this.chests = new Map();
     this.fluids.clear();
     this.portals.load(null);
+    this.endFight.clear();
+    this.ui.setBoss(null);
     this.travelWait = 0;
     this.dropHook();
     this.world = null;
@@ -298,7 +303,7 @@ class Game {
       version: 1, id: d.id, name: d.name, seed: d.seed, seedText: d.seedText, mode: this.mode, created: d.created,
       time: this.time, player: this.player.toJSON(), inventory: this.inventory.toJSON(), mods: this.world.serializeMods(),
       mobs: this.mobs.serialize(), furnaces: Object.fromEntries(this.furnaces), chests: Object.fromEntries(this.chests),
-      lanPlayers: d.lanPlayers || {}, weather: this.weather.toJSON(), portals: this.portals.toJSON(),
+      lanPlayers: d.lanPlayers || {}, weather: this.weather.toJSON(), portals: this.portals.toJSON(), end: this.endFight.toJSON(),
     };
   }
 
@@ -428,7 +433,7 @@ class Game {
   // ---------- chat commands ----------
   // three coordinates as typed (~ = where the player is, ~5 = five further; x as the debug screen shows it) -> world coordinates
   parseXYZ(t) {
-    const p = this.player, off = inNether(p.pos.x) ? NETHER_X : 0;
+    const p = this.player, off = dimOrigin(p.pos.x);
     const base = [Math.floor(p.pos.x) - off, Math.floor(p.pos.y), Math.floor(p.pos.z)];
     if (t.length < 3) return null;
     const n = t.map((s, k) => (s.startsWith('~') ? base[k] + (s.length > 1 ? Number(s.slice(1)) : 0) : Number(s)));
@@ -469,26 +474,33 @@ class Game {
       }
       case 'locate': {
         const what = (a[1] || (inNether(p.pos.x) ? 'fortress' : 'village')).toLowerCase();
+        if (what === 'stronghold') {
+          if (dimOf(p.pos.x) !== 'overworld') { say('유적은 오버월드에만 있습니다.'); return; }
+          const s = this.world.strongholds.locate(Math.floor(p.pos.x), Math.floor(p.pos.z));
+          say(s ? `가장 가까운 유적의 X더 포탈 방: X ${s.x}, Y ${s.y}, Z ${s.z} (약 ${s.dist}블록)  /tp ${s.entry.x} ${s.entry.y} ${s.entry.z}` : '가까운 곳에 유적이 없습니다.');
+          return;
+        }
         if (what === 'fortress') {
           if (!inNether(p.pos.x)) { say('X더 요새는 X더에서만 찾을 수 있습니다.'); return; }
           const f = this.world.nether.locateFortress(Math.floor(p.pos.x), Math.floor(p.pos.z));
           say(f ? `가장 가까운 X더 요새: X ${shownX(f.x)}, Z ${f.z} (약 ${f.dist}블록)  /tp ${shownX(f.x)} ${f.y} ${f.z}` : '가까운 곳에 X더 요새가 없습니다.');
           return;
         }
-        if (what !== 'village') { say('사용법: /locate village | fortress'); return; }
+        if (what !== 'village') { say('사용법: /locate village | stronghold | fortress'); return; }
         if (inNether(p.pos.x)) { say('X더에는 마을이 없습니다.'); return; }
+        if (inEnd(p.pos.x)) { say('X드에는 마을이 없습니다.'); return; }
         const v = this.world.villages.locate(Math.floor(p.pos.x), Math.floor(p.pos.z));
         say(v ? `가장 가까운 마을: X ${v.x}, Z ${v.z} (약 ${v.dist}블록)  /tp ${v.x} ${v.y + 1} ${v.z - 6}` : '가까운 곳에 마을이 없습니다.');
         return;
       }
       case 'tp': {
         // "~" is where the player is now, "~5" five blocks further
-        // in the Nether, x counts from the Nether's own origin (as the debug screen shows it)
-        const off = inNether(p.pos.x) ? NETHER_X : 0;
+        // in the Nether and the End, x counts from the dimension's own origin (as the debug screen shows it)
+        const off = dimOrigin(p.pos.x), range = dimRange(p.pos.x);
         const base = [Math.floor(p.pos.x) - off, Math.floor(p.pos.y), Math.floor(p.pos.z)];
         const n = a.slice(1, 4).map((s, k) => (s.startsWith('~') ? base[k] + (s.length > 1 ? Number(s.slice(1)) : 0) : Number(s)));
         if (n.length < 3 || n.some(x => !Number.isFinite(x))) { say('사용법: /tp x y z  (~ = 지금 위치)'); return; }
-        const tx = clamp(n[0] + off, off ? NETHER_EDGE + 1000 : -WORLD_EDGE, off ? NETHER_X * 2 : WORLD_EDGE);
+        const tx = clamp(n[0] + off, range[0], range[1]);
         p.pos.set(tx + 0.5, clamp(n[1], 1, CH + 20), n[2] + 0.5);
         p.vel.set(0, 0, 0); p.fallPeak = null;
         say(`${n[0]}, ${n[1]}, ${n[2]}(으)로 이동했습니다`);
@@ -825,8 +837,8 @@ class Game {
     const w = this.world, d = BLOCKS[hit.id], p = this.player;
     const [dx, dz] = FACE_DIRS[d.facing];
     const hx = d.bed.head ? hit.x : hit.x + dx, hz = d.bed.head ? hit.z : hit.z + dz;
-    // in the Nether a bed blows up (like the original)
-    if (inNether(hit.x)) {
+    // in the Nether and the End a bed blows up (like the original)
+    if (!hasWeather(hit.x)) {
       this.hand.doSwing();
       if (this.net && this.net.isClient) this.net.send({ t: 'bedboom', x: hit.x, y: hit.y, z: hit.z });
       else this.bedBoom(hit.x, hit.y, hit.z);
@@ -851,7 +863,7 @@ class Game {
 
   bedBoom(x, y, z) {
     const w = this.world, b = w.getBlock(x, y, z), d = BLOCKS[b];
-    if (!(b > 0 && d.bed) || !inNether(x)) return;
+    if (!(b > 0 && d.bed) || hasWeather(x)) return;
     const [dx, dz] = FACE_DIRS[d.facing], ox = d.bed.head ? -dx : dx, oz = d.bed.head ? -dz : dz;
     if (BLOCKS[w.getBlock(x + ox, y, z + oz)] && BLOCKS[w.getBlock(x + ox, y, z + oz)].bed) w.setBlock(x + ox, y, z + oz, B.AIR);
     w.setBlock(x, y, z, B.AIR);
@@ -872,8 +884,8 @@ class Game {
   // everyone (not watching as a spectator) asleep for a moment: morning comes and the weather clears
   checkSleepers() {
     if (this.net && this.net.isClient) return;
-    // (players in the Nether don't count: there is no night there)
-    const players = this.allPlayers().filter(pl => !inNether(pl.pos.x) && (pl === this.player ? this.mode !== 'spectator' && this.state !== 'dead' : pl.mode !== 'spectator' && pl.alivePlayer));
+    // (players in the Nether or the End don't count: there is no night there)
+    const players = this.allPlayers().filter(pl => hasWeather(pl.pos.x) && (pl === this.player ? this.mode !== 'spectator' && this.state !== 'dead' : pl.mode !== 'spectator' && pl.alivePlayer));
     if (!players.length) return;
     const asleep = pl => (pl === this.player ? pl.sleep && pl.sleep.t >= 2.5 : pl.sleeping && performance.now() - pl.sleepSince >= 2500);
     if (!players.every(asleep)) return;
@@ -891,7 +903,8 @@ class Game {
     let c = this.chests.get(k);
     if (!c) {
       const natural = this.world.isNatural(x, y, z);
-      const kind = inNether(x) ? 'fortress' : this.world.villages.at(x, z) ? 'village' : 'dungeon';
+      const sh = !inNether(x) && !inEnd(x) ? this.world.strongholds.pieceAt(x, y, z) : null;
+      const kind = inNether(x) ? 'fortress' : sh ? (sh.kind === 'library' ? 'library' : 'stronghold') : this.world.villages.at(x, z) ? 'village' : 'dungeon';
       c = { slots: natural ? chestLoot(kind, mulberry32(hash3i(this.world.seed, x, y * 31 + 7, z))) : new Array(27).fill(null) };
       this.chests.set(k, c);
     }
@@ -1105,6 +1118,8 @@ class Game {
       if (this.hitFireball()) { this.mouse.left = false; return; }
       if (this.targetPlayer) { this.attackPlayer(this.targetPlayer); this.mouse.left = false; return; }
       if (this.targetMob) { this.attackMob(this.targetMob); this.mouse.left = false; return; }
+      // hit in survival, the dragon egg teleports away (like the original)
+      if (this.target && this.target.id === B.DRAGON_EGG && this.mode === 'survival') { this.teleportEgg(this.target); this.mouse.left = false; return; }
       this.attackTimer = 0;
       if (!this.target) Sound.swing();
       if (this.mode === 'creative') this.breakCooldown = 0;
@@ -1189,7 +1204,8 @@ class Game {
     const tool = this.heldTool();
     const correct = tool && def.tool && tool.type === def.tool;
     const eff = enchLevel(this.inventory.held, 'efficiency');
-    const speed = correct ? tool.speed + (eff ? eff * eff + 1 : 0) : 1;
+    let speed = correct ? tool.speed + (eff ? eff * eff + 1 : 0) : 1;
+    if (def.web && tool && (tool.type === 'sword' || tool.type === 'shears')) speed = 15;   // a blade cuts a cobweb
     let t = def.hardness * (this.canHarvest(def, tool) ? 1.5 : 5) / speed;
     if (this.player.headInWater) t *= 3;
     return Math.max(0.05, t);
@@ -1204,6 +1220,9 @@ class Game {
     if (def.silk && enchLevel(held, 'silk_touch')) return [[id === B.FURNACE_LIT ? B.FURNACE : id, 1]];
     if (def.bed) return def.bed.head ? [] : [[I.BED, 1]];
     if (def.spawner) return [];
+    // a cobweb: kept with shears, string with a sword, nothing otherwise
+    if (def.web) return tool && tool.type === 'shears' ? [[B.COBWEB, 1]] : tool && tool.type === 'sword' ? [[I.STRING, 1]] : [];
+    if (id === B.CHORUS_PLANT) return Math.random() < 0.5 ? [[I.CHORUS_FRUIT, 1]] : [];
     const fortune = enchLevel(held, 'fortune');
     if (id === B.GRAVEL && Math.random() < [0.1, 0.14, 0.25, 1][Math.min(3, fortune)]) return [[I.FLINT, 1]];
     if (def.dropN || def.fortune) {
@@ -1252,6 +1271,7 @@ class Game {
     const br = lightBrightness(this.world, x + 0.5, y + 0.5, z + 0.5, this.sky.daylight);
     this.particles.burst(id, x, y, z, B_RENDER[id] === R_CUBE ? 26 : 10, br);
     Sound.break(def.mat);
+    if (def.chorus) this.collapseChorus(x, y, z, survival);
     if (survival) {
       const tool = this.heldTool();
       if (this.canHarvest(def, tool)) {
@@ -1300,7 +1320,10 @@ class Game {
     const land = ny + 1;
     if (land >= y) return;
     w.setBlock(x, y, z, B.AIR);
-    w.setBlock(x, land, z, id);
+    // landing on a torch (or anything else that isn't a full block) it breaks and drops as an item, like the original
+    const under = w.getBlock(x, land - 1, z);
+    if (under > 0 && !B_SOLID[under] && !B_LIQ[under]) this.spawnItem({ id, count: 1 }, x + 0.5, land + 0.2, z + 0.5);
+    else w.setBlock(x, land, z, id);
     this.onBlockRemoved(x, y, z, survival, depth + 1);
   }
 
@@ -1380,7 +1403,7 @@ class Game {
   // a block that does something when right-clicked (whatever is held)
   isInteractive(id) {
     const d = BLOCKS[id];
-    return id === B.CRAFTING_TABLE || id === B.FURNACE || id === B.FURNACE_LIT || id === B.ENCHANT_TABLE || B_DOOR[id] || !!d.bed || d.container === 'chest';
+    return id === B.CRAFTING_TABLE || id === B.FURNACE || id === B.FURNACE_LIT || id === B.ENCHANT_TABLE || B_DOOR[id] || !!d.bed || d.container === 'chest' || id === B.DRAGON_EGG;
   }
 
   tryPlace() {
@@ -1394,6 +1417,7 @@ class Game {
     if (BLOCKS[hit.id].container === 'chest') { this.openInventory('chest', hit); return true; }
     if (hit.id === B.ENCHANT_TABLE) { this.openInventory('enchant', hit); return true; }
     if (BLOCKS[hit.id].bed) return this.useBed(hit);
+    if (hit.id === B.DRAGON_EGG) { this.teleportEgg(hit); return true; }
     if (B_DOOR[hit.id]) {
       const open = !BLOCKS[hit.id].door.open;
       if (w.setDoor(hit.x, hit.y, hit.z, open)) { Sound.door(open, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5); this.hand.doSwing(); }
@@ -1409,6 +1433,7 @@ class Game {
     if (held && held.id === I.BED) return this.placeBed(hit);
     if (held && (held.id === I.FLINT_AND_STEEL || held.id === I.FIRE_CHARGE)) return this.useIgniter(hit, held);
     if (held && held.id === I.BONE_MEAL) return this.useBoneMeal(hit);
+    if (held && held.id === I.END_CRYSTAL) return this.placeCrystal(hit);
     if (!held || !isBlockId(held.id)) return false;
     let px = hit.x, py = hit.y, pz = hit.z;
     if (!BLOCKS[hit.id].replaceable) { px += hit.nx; py += hit.ny; pz += hit.nz; }
@@ -1419,6 +1444,13 @@ class Game {
     // stairs face away from the player, a chest towards them; a torch on the side of a block hangs on the wall
     if (B_RENDER[id] === R_STAIRS) id += this.lookFacing();
     if (id === B.CHEST) id += (this.lookFacing() + 2) & 3;
+    // an X더 포탈 틀 faces the player (its portal goes on that side)
+    if (id === B.END_FRAME) id += (this.lookFacing() + 2) & 3;
+    // chorus grows on end stone or more chorus
+    if (BLOCKS[id].chorus) {
+      const below = w.getBlock(px, py - 1, pz);
+      if (below !== B.END_STONE && !(below > 0 && BLOCKS[below].chorus)) return false;
+    }
     // sugar cane grows on sand, grass or dirt beside water, or on more sugar cane
     if (id === B.SUGAR_CANE) {
       const below = w.getBlock(px, py - 1, pz);
@@ -1512,53 +1544,230 @@ class Game {
     }
   }
 
-  // ---------- nether portals ----------
-  // standing in a portal for 4 seconds (a moment in creative) takes the player to the other dimension
+  // ---------- portals ----------
+  // standing in a nether portal for 4 seconds (a moment in creative) takes the player to the other dimension;
+  // an X더 포탈 or an X드 관문 takes them at once
   updatePortal(dt) {
     const p = this.player;
     if (this.mode === 'spectator' || this.state === 'dead' || p.sleep || this.portalPending) { p.portalT = Math.max(0, p.portalT - dt); return; }
+    if (p.inEndPortal || p.inGateway) {
+      if (!p.portalCool) this.travel(p.inGateway ? 'gateway' : inEnd(p.pos.x) ? 'exit' : 'end');
+      return;
+    }
     if (!p.inPortal) { p.portalT = Math.max(0, p.portalT - dt * 2); p.portalCool = false; return; }
     if (p.portalCool) return;
     if (p.portalT === 0) Sound.portalTrigger();
     p.portalT += dt;
-    if (p.portalT >= (this.mode === 'creative' ? 0.4 : 4)) this.travel();
+    if (p.portalT >= (this.mode === 'creative' ? 0.4 : 4)) this.travel('nether');
   }
 
-  travel() {
+  // kind: 'nether' (a nether portal), 'end' (an X더 포탈 in the overworld), 'exit' (the X더 포탈 home from the End),
+  // 'gateway' (an X드 관문)
+  travel(kind) {
     const p = this.player;
     p.portalT = 0;
+    // from the End, home: this player's bed, or the world's spawn
+    if (kind === 'exit') { this.arrive(this.homeDest()); return; }
     // in a friend's world the host finds (or builds) the portal on the other side
     if (this.net && this.net.isClient) { this.portalPending = true; this.net.send({ t: 'portal', x: r2(p.pos.x), y: r2(p.pos.y), z: r2(p.pos.z) }); return; }
-    this.arrive(this.portals.destination(p.pos.x, p.pos.y, p.pos.z));
+    const d = this.portalDest(p.pos.x, p.pos.y, p.pos.z);
+    if (d) this.arrive(d); else p.portalCool = true;
+  }
+
+  // where the portal the body at (x, y, z) stands in leads (the world's owner decides)
+  portalDest(x, y, z) {
+    const kind = this.portalKindAt(x, y, z);
+    if (kind === 'end') return inEnd(x) ? null : this.endFight.arrival();
+    if (kind === 'gateway') return this.endFight.gatewayDest(x, y, z);
+    if (kind === 'nether') return this.portals.destination(x, y, z);
+    return null;
+  }
+
+  portalKindAt(x, y, z) {
+    let kind = null;
+    for (let dy = 0; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const b = this.world.getBlock(Math.floor(x) + dx, Math.floor(y) + dy, Math.floor(z) + dz), d = BLOCKS[b];
+      if (!(b > 0)) continue;
+      if (d.gateway) return 'gateway';
+      if (d.endPortal) kind = 'end';
+      else if (d.portal && !kind) kind = 'nether';
+    }
+    return kind;
+  }
+
+  // home from the End: on this player's bed (if it's still there when the land loads), or at the world's spawn
+  homeDest() {
+    const p = this.player;
+    if (p.bed) return { x: p.bed[0] + 0.5, y: p.bed[1] + 0.6, z: p.bed[2] + 0.5, home: true };
+    return { x: p.spawn.x, y: p.spawn.y, z: p.spawn.z, home: true };
   }
 
   // come out of a portal at dest { x, y, z, yaw }
   arrive(dest) {
-    const p = this.player, toNether = inNether(dest.x);
+    const p = this.player, dim = dimOf(dest.x);
     this.portalPending = false;
     p.pos.set(dest.x, dest.y, dest.z); p.vel.set(0, 0, 0); p.fallPeak = null;
     if (dest.yaw !== undefined) p.yaw = dest.yaw;
     p.portalCool = true; p.portalT = 0;
     this.dropHook();
-    this.travelTo = { kind: toNether ? 'nether' : 'overworld', t: performance.now() };
+    this.travelTo = { kind: dim, t: performance.now() };
     this.genListDirty = true;
     Sound.portalTravel();
-    this.ui.toast(toNether ? 'X더에 왔습니다' : '오버월드로 돌아왔습니다');
+    this.ui.toast(dim === 'nether' ? 'X더에 왔습니다' : dim === 'end' ? (dest.far ? 'X드의 바깥 섬에 왔습니다' : 'X드에 왔습니다') : '오버월드로 돌아왔습니다');
   }
 
   // a friend stepped into a portal (the host's game): where do they come out?
   portalFor(rp, x, y, z) {
-    const b = this.world.getBlock(Math.floor(x), Math.floor(y + 0.5), Math.floor(z));
-    if (!rp.alivePlayer || !(b > 0 && BLOCKS[b].portal) && !this.nearPortal(x, y, z)) return null;
-    return this.portals.destination(x, y, z);
+    if (!rp.alivePlayer || !this.portalKindAt(x, y, z)) return null;
+    return this.portalDest(x, y, z);
   }
 
-  nearPortal(x, y, z) {
-    for (let dy = 0; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      const b = this.world.getBlock(Math.floor(x) + dx, Math.floor(y) + dy, Math.floor(z) + dz);
-      if (b > 0 && BLOCKS[b].portal) return true;
+  // send a player (this one, or a LAN friend from the host's game) to dest
+  sendPlayer(pl, dest) {
+    if (!dest) return;
+    if (pl === this.player) this.arrive(dest);
+    else if (this.net && this.net.isHost && pl.alivePlayer) { this.net.flushBlocks(); this.net.send({ t: 'portal', to: pl.id, d: { x: r2(dest.x), y: r2(dest.y), z: r2(dest.z), yaw: r2(dest.yaw || 0), far: dest.far ? 1 : 0 } }); }
+  }
+
+  // ---------- the End's things ----------
+  // an X더 진주 landed: its thrower appears there (and takes 5 damage, like a fall)
+  pearlLand(owner, x, y, z) {
+    this.worldFx('ender', x, y + 0.5, z);
+    const pl = owner || this.player;
+    if (pl === this.player) { if (this.state !== 'dead') this.teleportPlayer(x, y, z, true); }
+    else if (this.net && this.net.isHost && pl.alivePlayer) this.net.send({ t: 'tp', to: pl.id, x: r2(x), y: r2(y), z: r2(z) });
+  }
+
+  // a pearl flew into a gateway: its thrower goes through
+  pearlGateway(owner, x, y, z) {
+    const pl = owner || this.player;
+    this.sendPlayer(pl, this.endFight.gatewayDest(x, y, z));
+  }
+
+  // move this player to (x, y, z) at once (a pearl, chorus fruit): out of any block, with fall-like damage for a pearl
+  teleportPlayer(x, y, z, pearl) {
+    const p = this.player, w = this.world;
+    p.sleep = null;
+    // where a pearl stopped against a wall or a ceiling the body may not fit: settle it into the cell the pearl
+    // was in (lower first, under a ceiling), so it isn't left inside the blocks
+    const y0 = Math.max(y, 0);
+    p.pos.set(x, y0, z);
+    if (p.stuck()) {
+      let ok = false;
+      for (const dy of [0, -1, 1, -2, 2]) {
+        p.pos.set(Math.floor(x) + 0.5, dy ? Math.floor(y0) + dy : y0, Math.floor(z) + 0.5);
+        if (!p.stuck()) { ok = true; break; }
+      }
+      if (!ok) p.pos.set(x, y0, z);
+    }
+    p.vel.set(0, 0, 0); p.fallPeak = null;
+    this.genListDirty = true;
+    Sound.enderTp(p.pos.x, p.pos.y + 1, p.pos.z);
+    if (pearl) p.damage(5, 'X더 진주로 순간이동하다 다쳤습니다', null, 0, { raw: true, type: 'fall' });
+    if (!w.getChunk(Math.floor(p.pos.x) >> 4, Math.floor(p.pos.z) >> 4)) this.travelTo = { kind: dimOf(p.pos.x), t: performance.now() };
+  }
+
+  // eating chorus fruit: somewhere random within 8 blocks with room to stand
+  chorusTeleport() {
+    const p = this.player, w = this.world;
+    for (let t = 0; t < 16; t++) {
+      const x = Math.floor(p.pos.x) + rnd(-8, 8), z = Math.floor(p.pos.z) + rnd(-8, 8);
+      for (let y = Math.min(CH - 3, Math.floor(p.pos.y) + 8); y >= Math.max(1, Math.floor(p.pos.y) - 8); y--) {
+        if (!PF.standable(w, x, y, z, 2) || B_LIQ[w.getBlock(x, y, z)]) continue;
+        this.worldFx('ender', p.pos.x, p.pos.y + 1, p.pos.z);
+        this.teleportPlayer(x + 0.5, y, z + 0.5, false);
+        return;
+      }
+    }
+  }
+
+  // the dragon egg slips away to somewhere near (as it does when touched in the original)
+  teleportEgg(hit) {
+    const w = this.world;
+    this.hand.doSwing();
+    for (let t = 0; t < 64; t++) {
+      const x = hit.x + rnd(-15, 15), y = hit.y + rnd(-7, 7), z = hit.z + rnd(-15, 15);
+      if (y < 1 || y >= CH - 1 || w.getBlock(x, y, z) !== B.AIR) continue;
+      const below = w.getBlock(x, y - 1, z);
+      if (!(below > 0 && B_SOLID[below])) continue;
+      w.setBlock(hit.x, hit.y, hit.z, B.AIR);
+      w.setBlock(x, y, z, B.DRAGON_EGG);
+      this.worldFx('ender', hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+      this.worldFx('ender', x + 0.5, y + 0.5, z + 0.5);
+      return true;
     }
     return false;
+  }
+
+  // an X드 수정 set on obsidian or bedrock
+  placeCrystal(hit) {
+    const w = this.world;
+    if (hit.id !== B.OBSIDIAN && hit.id !== B.BEDROCK) return false;
+    const x = hit.x, y = hit.y + 1, z = hit.z;
+    if (w.getBlock(x, y, z) !== B.AIR || w.getBlock(x, y + 1, z) !== B.AIR) return false;
+    if (this.mobs.nearest(new THREE.Vector3(x + 0.5, y, z + 0.5), m => m.def.crystal, 1.6)) return false;
+    this.mobs.placeCrystal(x + 0.5, y, z + 0.5);
+    Sound.place('glass');
+    this.hand.doSwing();
+    if (this.mode !== 'creative') this.inventory.consumeHeld();
+    return true;
+  }
+
+  // breaking a chorus stem brings down whatever it was holding up (with its drops)
+  collapseChorus(x, y, z, survival) {
+    const w = this.world, seen = new Set(), comp = [], start = [];
+    const isC = (x, y, z) => { const b = w.getBlock(x, y, z); return b > 0 && BLOCKS[b].chorus; };
+    for (const [dx, dy, dz] of NB7) if ((dx || dy || dz) && isC(x + dx, y + dy, z + dz)) start.push([x + dx, y + dy, z + dz]);
+    for (const s of start) {
+      const k0 = s.join(',');
+      if (seen.has(k0)) continue;
+      // everything joined to this piece: does any of it stand on end stone?
+      const stack = [s], part = [];
+      let grounded = false;
+      seen.add(k0);
+      while (stack.length && part.length < 400) {
+        const [px, py, pz] = stack.pop();
+        part.push([px, py, pz]);
+        if (w.getBlock(px, py - 1, pz) === B.END_STONE) grounded = true;
+        for (const [dx, dy, dz] of NB7) {
+          if (!dx && !dy && !dz) continue;
+          const k = (px + dx) + ',' + (py + dy) + ',' + (pz + dz);
+          if (seen.has(k) || !isC(px + dx, py + dy, pz + dz)) continue;
+          seen.add(k); stack.push([px + dx, py + dy, pz + dz]);
+        }
+      }
+      if (!grounded) comp.push(...part);
+    }
+    for (const [cx, cy, cz] of comp) {
+      const b = w.getBlock(cx, cy, cz);
+      w.setBlock(cx, cy, cz, B.AIR);
+      this.particles.burst(b, cx, cy, cz, 6, 1);
+      if (survival) for (const [did, n] of this.dropsFor(b, true)) this.spawnItem({ id: did, count: n }, cx + 0.5, cy + 0.3, cz + 0.5);
+    }
+  }
+
+  // an X더의 눈: into an empty X더 포탈 틀, or thrown (in the overworld) to show the way to a stronghold
+  useEye(hit) {
+    const w = this.world;
+    const d = hit && BLOCKS[hit.id];
+    if (d && d.frame) {
+      if (d.frame.eye) return false;
+      w.setBlock(hit.x, hit.y, hit.z, hit.id + 4);
+      Sound.eyePlace(hit.x + 0.5, hit.y + 1, hit.z + 0.5);
+      for (let i = 0; i < 10; i++) this.particles.emit(hit.x + 0.3 + Math.random() * 0.4, hit.y + 0.9 + Math.random() * 0.3, hit.z + 0.3 + Math.random() * 0.4, 0.4, 0.9, 0.6, 0, 0.8, 0, 0.6, 0.5);
+      this.hand.doSwing();
+      if (this.mode !== 'creative') this.inventory.consumeHeld();
+      if (tryOpenEndPortal(this, hit.x, hit.y, hit.z)) this.ui.toast('X더 포탈이 열렸습니다!');
+      return true;
+    }
+    if (dimOf(this.player.pos.x) !== 'overworld') { this.ui.toast('이곳에서는 X더의 눈이 날아가지 않습니다'); return false; }
+    const c = this.camera.position, dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    this.spawnThrown(I.ENDER_EYE, c.x + dir.x * 0.5, c.y - 0.2, c.z + dir.z * 0.5, 0, 0, 0);
+    Sound.throw();
+    this.hand.doSwing();
+    if (this.mode !== 'creative') this.inventory.consumeHeld();
+    return true;
   }
 
   // punching a ghast's fireball sends it back where the player looks
@@ -1919,9 +2128,14 @@ class Game {
       if (this.mouse.right && this.placeCooldown <= 0) { this.useRod(); this.mouse.right = false; this.placeCooldown = 0.3; }
       return;
     }
-    // eggs and bottles o' enchanting are thrown
+    // an X더의 눈 goes into a portal frame, or flies off towards a stronghold
+    if (held && held.id === I.ENDER_EYE && !interactive) {
+      if (this.mouse.right && this.placeCooldown <= 0) { this.useEye(hit); this.mouse.right = false; this.placeCooldown = 0.3; }
+      return;
+    }
+    // eggs, bottles o' enchanting and pearls are thrown (a pearl once a second)
     if (held && ITEMS[held.id].throwable && !interactive) {
-      if (this.mouse.right && this.placeCooldown <= 0) { this.throwHeld(held); this.placeCooldown = 0.25; }
+      if (this.mouse.right && this.placeCooldown <= 0) { const pearl = held.id === I.ENDER_PEARL; this.throwHeld(held); this.placeCooldown = pearl ? 1 : 0.25; }
       return;
     }
     if (this.mouse.right) {
@@ -1945,7 +2159,7 @@ class Game {
           this.mouse.right = false;
         }
       } else if (this.placeCooldown <= 0) {
-        const once = interactive || (hd && (hd.armor || hd.egg || hd.places || held.id === I.BUCKET || held.id === I.BED || held.id === I.FIRE_CHARGE || held.id === I.FLINT_AND_STEEL));   // one use per click
+        const once = interactive || (hd && (hd.armor || hd.egg || hd.places || held.id === I.BUCKET || held.id === I.BED || held.id === I.FIRE_CHARGE || held.id === I.FLINT_AND_STEEL || held.id === I.END_CRYSTAL));   // one use per click
         if (this.tryPlace()) { this.placeCooldown = 0.22; if (once) this.mouse.right = false; }
         else this.placeCooldown = 0.1;
         if (this.state !== 'playing') this.mouse.right = false;
@@ -2072,6 +2286,13 @@ class Game {
 
   spawnThrown(id, x, y, z, vx, vy, vz, owner) {
     if (this.net && this.net.isClient) { this.net.send({ t: 'throw', id, p: [r2(x), r2(y), r2(z)], v: [r2(vx), r2(vy), r2(vz)] }); return; }
+    // an X더의 눈 flies towards the nearest stronghold
+    if (id === I.ENDER_EYE) {
+      const s = this.world.strongholds.locate(Math.floor(x), Math.floor(z));
+      if (s && dimOf(x) === 'overworld') this.entities.push(new EyeOfEnder(this, x, y, z, s));
+      else this.spawnItem({ id, count: 1 }, x, y, z);
+      return;
+    }
     this.entities.push(new Thrown(this, id, x, y, z, vx, vy, vz, owner));
   }
 
@@ -2154,7 +2375,7 @@ class Game {
         }
         this.updatePortal(dt);
       }
-      if (!this.net || this.net.isHost) this.portals.tick();
+      if (!this.net || this.net.isHost) { this.portals.tick(); this.endFight.tick(dt); }
       if (st !== 'dead') this.checkSleepers();
       // the fishing bobber goes when the rod is put away
       if (this.hook) {
@@ -2213,14 +2434,15 @@ class Game {
     const underwater = isWater(headBlock), inLava = isLava(headBlock);
     const wx = this.weather;
     // the Nether: no sky, thick fog in the colour of the biome, a dim light everywhere
-    const nether = inNether(cam.position.x);
-    if (nether !== this.netherView) { this.netherView = nether; Sound.setNether(nether); }
+    // the End: its own dark sky, no day or night, a fixed dim light
+    const dim = dimOf(cam.position.x), nether = dim === 'nether', end = dim === 'end';
+    if (dim !== this.dimView) { this.dimView = dim; Sound.setDimension(dim); }
     const nfog = nether ? this.world.nether.fogColor(Math.floor(cam.position.x), Math.floor(cam.position.z)) : null;
-    this.sky.update(this.time, cam.position, dt, R, underwater, wx, nfog);
+    this.sky.update(this.time, cam.position, dt, R, underwater, wx, nfog, end);
     const u = this.mats.shared;
-    u.daylight.value = this.sky.daylight;
-    u.ambient.value = nether ? 0.3 : 0.035;
-    WORLD_AMBIENT = nether ? 0.3 : 0.06;
+    u.daylight.value = end ? END_LIGHT : this.sky.daylight;
+    u.ambient.value = nether ? 0.3 : end ? 0.26 : 0.035;
+    WORLD_AMBIENT = nether ? 0.3 : end ? 0.26 : 0.06;
     // the same fog for the land and for everything on it (mobs, items, players, particles)
     let fogCol = this.sky.fogColor, fogFar = (R * CS - 6) * (1 - 0.3 * wx.rain), fogNear = fogFar * (0.55 - 0.25 * wx.rain);
     if (nether) { fogFar = Math.min(R * CS - 6, 88); fogNear = 6; }
@@ -2232,7 +2454,8 @@ class Game {
     this.scene.fog.near = fogNear;
     this.scene.fog.far = fogFar;
     this.renderer.setClearColor(fogCol);
-    wx.updateVisuals(dt, cam.position, underwater || nether);
+    wx.updateVisuals(dt, cam.position, underwater || nether || end);
+    this.endFight.visuals(dt);
 
     // hand
     const held = this.inventory.held;
@@ -2293,7 +2516,7 @@ class Game {
     const w = this.world, below = w.getBlock(x, y - 1, z);
     const eternal = id === B.SOUL_FIRE ? below === B.SOUL_SAND || below === B.SOUL_SOIL : below === B.NETHERRACK || below === B.MAGMA;
     if (eternal) return;
-    if (this.weather.rain > 0.3 && !inNether(x) && this.weather.columnTop(x, z).y <= y + 1 && Math.random() < 0.6) { w.setBlock(x, y, z, B.AIR); return; }
+    if (this.weather.rain > 0.3 && hasWeather(x) && this.weather.columnTop(x, z).y <= y + 1 && Math.random() < 0.6) { w.setBlock(x, y, z, B.AIR); return; }
     let fuel = B_FLAM[below] === 1;
     for (const [dx, dy, dz] of NB7) {
       if (!dx && !dy && !dz) continue;
@@ -2338,10 +2561,14 @@ class Game {
       if (!c || !c.ticks.size) continue;
       for (const i of c.ticks) {
         const id = c.blocks[i], d = BLOCKS[id];
-        if (!d || (!d.spawner && id !== B.ENCHANT_TABLE && !d.portal && !d.fire)) continue;
+        if (!d || (!d.spawner && id !== B.ENCHANT_TABLE && !d.portal && !d.fire && !d.endPortal && !d.gateway)) continue;
         const x = c.cx * CS + (i & 15), y = i >> 8, z = c.cz * CS + ((i >> 4) & 15);
         if (Math.abs(x - p.x) > 16 || Math.abs(y - p.y) > 12 || Math.abs(z - p.z) > 16) continue;
-        if (d.portal) {
+        if (d.endPortal || d.gateway) {
+          // dark specks rising from an X더 포탈; a gateway sends a purple beam up into the sky
+          if (Math.random() < 0.3) this.particles.emit(x + Math.random(), y + (d.gateway ? Math.random() : 0.8), z + Math.random(), 0.05, 0.05, 0.08, 0, 0.5, 0, 1, -0.3);
+          if (d.gateway) for (let k = 0; k < 3; k++) this.particles.emit(x + 0.5 + (Math.random() - 0.5) * 0.3, y + 1 + Math.random() * 6, z + 0.5 + (Math.random() - 0.5) * 0.3, 0.75, 0.45, 1, 0, 3, 0, 0.6, -2);
+        } else if (d.portal) {
           if (Math.random() < 0.2) {
             const ox = Math.random(), oz = Math.random();
             this.particles.emit(x + ox, y + Math.random(), z + oz, 0.55 + Math.random() * 0.3, 0.2, 0.9, (ox - 0.5) * 1.4, (Math.random() - 0.5) * 0.8, (oz - 0.5) * 1.4, 0.9, 0);
@@ -2386,5 +2613,9 @@ function playWorldFx(g, kind, x, y, z) {
     case 'egg': Sound.eggBreak(x, y, z); burst(10, [0.95, 0.92, 0.82], 3, 2, 0.5, 14); break;
     case 'spawn': burst(12, [0.5, 0.5, 0.5], 1.2, 1, 0.8, -0.6); burst(6, [1, 0.6, 0.15], 1, 1, 0.4, -1); break;
     case 'enchant': burst(20, () => [0.7 + R() * 0.3, 0.5 + R() * 0.3, 1], 2, 1.5, 1, -0.2); break;
+    // an X더맨 (or a pearl's thrower, or the dragon egg) vanishing or appearing
+    case 'ender': Sound.enderTp(x, y, z); for (let i = 0; i < 24; i++) P.emit(x + (R() - 0.5) * 0.8, y + (R() - 0.5) * 2.4, z + (R() - 0.5) * 0.8, 0.6 + R() * 0.3, 0.15, 0.85, (R() - 0.5) * 2, (R() - 0.5) * 2, (R() - 0.5) * 2, 0.7 + R() * 0.4, 0); break;
+    case 'eyebreak': Sound.glass(x, y, z); burst(16, () => [0.3, 0.7 + R() * 0.3, 0.5], 3, 2, 0.7, 8); break;
+    case 'breath': Sound.fireball(x, y, z); burst(24, () => [0.7 + R() * 0.3, 0.2, 0.85], 4, 1.5, 0.8, -0.3); break;
   }
 }

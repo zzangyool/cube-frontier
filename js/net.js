@@ -9,7 +9,7 @@
 //  - room code (any web page, even a static one): browsers talk directly over WebRTC. The free PeerJS
 //    cloud server only introduces them; the host's game does the relay's routing itself.
 
-const NET_VERSION = 5;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether
+const NET_VERSION = 6;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End
 const NET_MODES = { s: 'survival', c: 'creative', x: 'spectator' };
 const netMode = m => (m === 'creative' ? 'c' : m === 'spectator' ? 'x' : 's');
 const SNAP_HZ = 15, STATE_HZ = 20;
@@ -237,12 +237,16 @@ class PlayerAvatar {
 // ======================================================================
 // Copies of the host's entities on a friend's screen
 class ItemProxy {
-  // scale: a fireball of that size (drawn facing the camera, trailing flames)
+  // scale: something flying, drawn facing the camera: a fireball of that size (trailing flames), the dragon's breath
+  // (purple), an X더의 눈 (sparkling); or, for the dragon's breath with a scale of 2 or more, a lingering cloud
+  // of that radius on the ground
   constructor(game, id, x, y, z, scale) {
     this.game = game;
     this.pos = new THREE.Vector3(x, y, z); this.target = this.pos.clone();
     if (scale) {
-      this.fireball = true; this.radius = scale * 0.6;
+      this.kind = id === I.DRAGON_BREATH ? (scale >= 2 ? 'cloud' : 'breath') : id === I.ENDER_EYE ? 'eye' : 'fire';
+      this.fireball = this.kind === 'fire'; this.radius = scale * 0.6; this.scale = scale;
+      if (this.kind === 'cloud') { this.mesh = new THREE.Object3D(); this.mesh.material = { dispose() {} }; game.scene.add(this.mesh); return; }
       this.mesh = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture(id), transparent: true, alphaTest: 0.4 }));
       this.mesh.scale.set(scale, scale, 1);
       this.mesh.position.copy(this.pos);
@@ -258,9 +262,12 @@ class ItemProxy {
   }
   update(dt) {
     this.pos.lerp(this.target, Math.min(1, dt * 12));
-    if (this.fireball) {
+    if (this.kind === 'cloud') { breathParticles(this.game, this.pos, this.scale, dt); return; }
+    if (this.kind) {
       this.mesh.position.copy(this.pos);
-      if (Math.random() < dt * 40) this.game.particles.emit(this.pos.x, this.pos.y, this.pos.z, 1, 0.5 + Math.random() * 0.4, 0.1, 0, 0.3, 0, 0.35, -1);
+      const P = this.game.particles, p = this.pos;
+      if (this.kind === 'fire') { if (Math.random() < dt * 40) P.emit(p.x, p.y, p.z, 1, 0.5 + Math.random() * 0.4, 0.1, 0, 0.3, 0, 0.35, -1); }
+      else if (Math.random() < dt * 30) P.emit(p.x + (Math.random() - 0.5) * 0.4, p.y + (Math.random() - 0.5) * 0.4, p.z + (Math.random() - 0.5) * 0.4, 0.7, 0.25, 0.9, 0, this.kind === 'eye' ? -0.3 : 0.2, 0, 0.6, 0);
       return;
     }
     this.age += dt; this.spin += dt * 1.6;
@@ -950,14 +957,22 @@ class NetHost extends NetConn {
         if ([m.x, m.y, m.z].every(Number.isFinite) && rp.pos.distanceTo(new THREE.Vector3(m.x, m.y, m.z)) < 16) g.spawnOrbs(m.x, m.y, m.z, Math.min(m.n | 0, 2000));
         break;
       case 'throw':
-        if (ITEMS[m.id] && ITEMS[m.id].throwable && Array.isArray(m.p) && Array.isArray(m.v)) g.spawnThrown(m.id, +m.p[0], +m.p[1], +m.p[2], +m.v[0], +m.v[1], +m.v[2], rp);
+        if (ITEMS[m.id] && (ITEMS[m.id].throwable || m.id === I.ENDER_EYE) && Array.isArray(m.p) && Array.isArray(m.v)) g.spawnThrown(m.id, +m.p[0], +m.p[1], +m.p[2], +m.v[0], +m.v[1], +m.v[2], rp);
         break;
+      // a friend set an end crystal down
+      case 'crystal': {
+        const x = +m.x, y = +m.y, z = +m.z;
+        if (![x, y, z].every(Number.isFinite) || rp.pos.distanceTo(new THREE.Vector3(x, y, z)) > 8) break;
+        const below = g.world.getBlock(Math.floor(x), Math.floor(y) - 1, Math.floor(z));
+        if ((below === B.OBSIDIAN || below === B.BEDROCK) && !g.mobs.nearest(new THREE.Vector3(x, y, z), mb => mb.def.crystal, 1.6)) g.mobs.placeCrystal(x, y, z);
+        break;
+      }
       case 'mobuse': this.mobUse(rp, m); break;
       // a friend stepped through a nether portal: find (or build) its other end and send them there
       case 'portal': {
         const d = g.portalFor(rp, +m.x, +m.y, +m.z);
         this.flushBlocks();
-        this.send({ t: 'portal', to: rp.id, d: d ? { x: r2(d.x), y: r2(d.y), z: r2(d.z), yaw: r2(d.yaw) } : null });
+        this.send({ t: 'portal', to: rp.id, d: d ? { x: r2(d.x), y: r2(d.y), z: r2(d.z), yaw: r2(d.yaw || 0), far: d.far ? 1 : 0 } : null });
         break;
       }
       case 'deflect': {
@@ -1020,7 +1035,7 @@ class NetHost extends NetConn {
       // 128 creeper swelling, 256 tamed, 512 sitting, 1024 angry, 2048 baby, 4096 in love
       const fl = (m.onGround ? 1 : 0) | (m.hurtT > 0 ? 2 : 0) | (m.fire > 0 ? 4 : 0) | (m.aiming ? 8 : 0) | (m.sheared ? 16 : 0) | (m.swingT > 0 ? 32 : 0) | (m.inWater ? 64 : 0) |
         (m.fuse > 0 ? 128 : 0) | (m.owner ? 256 : 0) | (m.sitting ? 512 : 0) | (m.angryT > 0 || (m.def.wolf && !m.owner && m.target) ? 1024 : 0) | (m.baby ? 2048 : 0) | (m.loveT > 0 ? 4096 : 0);
-      mobs.push([this.nid(m), this.mobType[m.type], r2(m.pos.x), r2(m.pos.y), r2(m.pos.z), r2(m.bodyYaw), r2(m.lookYaw), r2(m.lookPitch), r2(m.vel.x), r2(m.vel.z), fl, m.color, m.deathT >= 0 ? r2(m.deathT) : -1]);
+      mobs.push([this.nid(m), this.mobType[m.type], r2(m.pos.x), r2(m.pos.y), r2(m.pos.z), r2(m.bodyYaw), r2(m.lookYaw), r2(m.lookPitch), r2(m.vel.x), r2(m.vel.z), fl, mobNetColor(m), m.deathT >= 0 ? r2(m.deathT) : -1]);
     }
     for (const e of g.entities) {
       if (e.removed) continue;
@@ -1029,13 +1044,15 @@ class NetHost extends NetConn {
       else if (e.stack || e.iconId) items.push([this.nid(e), e.iconId || e.stack.id, r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), e.netScale || 0]);
     }
     for (const a of g.mobs.arrows) arrows.push([this.nid(a), r2(a.pos.x), r2(a.pos.y), r2(a.pos.z), r2(a.vel.x), r2(a.vel.y), r2(a.vel.z)]);
-    const near = (rp, row, i) => Math.abs(row[i] - rp.pos.x) < NET_VIEW && Math.abs(row[i + 2] - rp.pos.z) < NET_VIEW;
+    // (the dragon is seen from much further away)
+    const near = (rp, row, i, far) => Math.abs(row[i] - rp.pos.x) < (far ? 240 : NET_VIEW) && Math.abs(row[i + 2] - rp.pos.z) < (far ? 240 : NET_VIEW);
+    const bossT = this.mobType.ender_dragon;
     for (const rp of this.remotes.values()) {
       if (!rp.ready) continue;
       this.send({
         t: 'snap', to: rp.id, time: r2(g.time * 1e4) / 1e4, d: g.difficulty, w: [g.weather.rainTarget, g.weather.thunderTarget],
         p: players.filter(r => r[0] !== rp.id),
-        m: mobs.filter(r => near(rp, r, 2)), i: items.filter(r => near(rp, r, 2)),
+        m: mobs.filter(r => near(rp, r, 2, r[1] === bossT)), i: items.filter(r => near(rp, r, 2)),
         n: tnts.filter(r => near(rp, r, 1)), a: arrows.filter(r => near(rp, r, 1)), o: orbs.filter(r => near(rp, r, 1)),
       });
     }
@@ -1123,7 +1140,9 @@ class NetClient extends NetConn {
       case 'hurt': g.player.damage(m.n, m.cause, m.src, m.kb, m.o); break;
       case 'xp': g.gainXP(Math.min(m.n | 0, 5000)); break;
       case 'wake': g.wake(); break;
-      case 'portal': if (m.d) g.arrive(m.d); else g.portalPending = false; break;
+      case 'portal': if (m.d) g.arrive(m.d); else { g.portalPending = false; g.player.portalCool = true; } break;
+      // an X더 진주 this player threw landed
+      case 'tp': if (g.state !== 'dead' && [m.x, m.y, m.z].every(Number.isFinite)) g.teleportPlayer(m.x, m.y, m.z, true); break;
       case 'mobused': g.applyMobUse(m.r || {}, m.item | 0); break;
       case 'vtrades': {
         const mob = g.mobs.byNid.get(m.id);
@@ -1148,6 +1167,7 @@ class NetClient extends NetConn {
           else if (e[0] === 'boom') explosionFx(g, e[1], e[2], e[3], e[4]);
           else if (e[0] === 'bolt') g.weather.strike(e[1], e[2], e[3], false);
           else if (e[0] === 'door') Sound.door(!!e[1], e[2], e[3], e[4]);
+          else if (e[0] === 'endportal') Sound.endPortalOpen();
           else playWorldFx(g, e[0], e[1], e[2], e[3]);
         }
         break;
@@ -1277,7 +1297,7 @@ class NetClient extends NetConn {
     sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, sleep: r[8] & 32, armor: r[9], hook: r[10] || null }));
     sync(this.orbs, m.o || [], r => new OrbProxy(g, r[1], r[2], r[3], r[4]), (o, r) => o.target.set(r[1], r[2], r[3]));
     g.mobs.applySnapshot(m.m);
-    sync(this.items, m.i, r => new ItemProxy(g, r[1], r[2], r[3], r[4], r[5]), (it, r) => it.target.set(r[2], r[3], r[4]));
+    sync(this.items, m.i, r => new ItemProxy(g, r[1], r[2], r[3], r[4], r[5]), (it, r) => { it.target.set(r[2], r[3], r[4]); if (it.kind === 'cloud') it.scale = r[5]; });
     sync(this.arrows, m.a, r => new ArrowProxy(g, r[1], r[2], r[3]), (a, r) => { a.target.set(r[1], r[2], r[3]); a.vel.set(r[4], r[5], r[6]); });
     sync(this.tnts, m.n, r => { const t = new PrimedTNT(g, r[1], r[2], r[3], r[4]); t.netPos = t.pos.clone(); return t; }, (t, r) => { t.netPos.set(r[1], r[2], r[3]); t.fuse = r[4]; });
   }

@@ -51,6 +51,7 @@ class XPOrb {
     const g = this.game, w = g.world, p = this.pos, v = this.vel;
     this.age += dt;
     if (!w.getChunk(Math.floor(p.x) >> 4, Math.floor(p.z) >> 4)) return this.age < 300;
+    if (p.y < -40) return false;   // fell into the End's void
     const t = this.target();
     if (t) {
       const dx = t.pos.x - p.x, dy = t.pos.y + 0.8 - p.y, dz = t.pos.z - p.z, d = Math.hypot(dx, dy, dz) || 0.01;
@@ -108,7 +109,8 @@ class OrbProxy {
 }
 
 // ======================================================================
-// A thrown egg or bottle o' enchanting: flies in an arc and breaks on whatever it hits
+// A thrown egg, bottle o' enchanting or X더 진주: flies in an arc and breaks on whatever it hits (a pearl takes its
+// thrower there; one that flies into an X드 관문 takes them through it)
 class Thrown {
   constructor(game, id, x, y, z, vx, vy, vz, owner) {
     this.game = game; this.iconId = id; this.owner = owner || null;
@@ -126,7 +128,7 @@ class Thrown {
     const g = this.game, w = g.world;
     if (this.removed) return false;
     this.age += dt;
-    if (this.age > 20 || !w.getChunk(Math.floor(this.pos.x) >> 4, Math.floor(this.pos.z) >> 4)) return false;
+    if (this.age > 20 || this.pos.y < -40 || !w.getChunk(Math.floor(this.pos.x) >> 4, Math.floor(this.pos.z) >> 4)) return false;
     const steps = Math.max(1, Math.ceil(this.vel.length() * dt / 0.25)), h = dt / steps;
     for (let s = 0; s < steps; s++) {
       this.vel.y -= 12 * h;
@@ -134,9 +136,9 @@ class Thrown {
       const nx = this.pos.x + this.vel.x * h, ny = this.pos.y + this.vel.y * h, nz = this.pos.z + this.vel.z * h;
       // mobs and players (not the thrower, right after throwing)
       for (const m of g.mobs.mobs) {
-        if (!m.alive) continue;
-        const hw = m.bw / 2 + 0.1;
-        if (Math.abs(nx - m.pos.x) < hw && Math.abs(nz - m.pos.z) < hw && ny > m.pos.y && ny < m.pos.y + m.bh) {
+        if (!m.alive || m.def.crystal) continue;
+        if (mobHit(m, nx, ny, nz, 0.1)) {
+          if (m.def.enderman) { m.dodge(); continue; }
           m.hurt(0.001, { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, 2, this.owner || true);
           this.hit(nx, ny, nz);
           return false;
@@ -148,6 +150,7 @@ class Thrown {
         if (Math.abs(nx - pl.pos.x) < 0.38 && Math.abs(nz - pl.pos.z) < 0.38 && ny > pl.pos.y && ny < pl.pos.y + P_H) { this.hit(nx, ny, nz); return false; }
       }
       const b = w.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));
+      if (b > 0 && BLOCKS[b].gateway && this.iconId === I.ENDER_PEARL) { g.pearlGateway(this.owner, nx, ny, nz); return false; }
       if (b > 0 && B_SOLID[b]) { this.hit(this.pos.x, this.pos.y, this.pos.z); return false; }
       this.pos.set(nx, ny, nz);
     }
@@ -159,7 +162,8 @@ class Thrown {
 
   hit(x, y, z) {
     const g = this.game;
-    if (this.iconId === I.EXP_BOTTLE) {
+    if (this.iconId === I.ENDER_PEARL) g.pearlLand(this.owner, x, y, z);
+    else if (this.iconId === I.EXP_BOTTLE) {
       g.worldFx('xpsplash', x, y, z);
       g.spawnOrbs(x, y, z, 3 + rnd(0, 4) + rnd(0, 4));
     } else {

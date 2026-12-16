@@ -16,8 +16,8 @@ const NETHER_BIOMES = ['X더 황무지', '진홍빛 숲', '뒤틀린 숲', 'X혼
 const NETHER_FOG = [[0.2, 0.035, 0.03], [0.2, 0.02, 0.016], [0.09, 0.03, 0.1], [0.09, 0.22, 0.21]];
 
 function inNether(x) { return x >= NETHER_EDGE; }
-// the x coordinate a player sees (the Nether counts from its own origin)
-function shownX(x) { return inNether(x) ? x - NETHER_X : x; }
+// the x coordinate a player sees (the Nether and the End count from their own origins)
+function shownX(x) { return x - dimOrigin(x); }
 
 // a huge crimson or warped fungus growing from (x, y, z) up: a stem and a hat of wart blocks with shroomlights.
 // get/set read and write blocks (world generation clips them to its chunk). Returns false when there's no room.
@@ -710,8 +710,10 @@ class Fireball {
       const nx = this.pos.x + this.vel.x * h, ny = this.pos.y + this.vel.y * h, nz = this.pos.z + this.vel.z * h;
       for (const m of g.mobs.mobs) {
         if (!m.alive || m === this.owner || (this.small && m.type === 'blaze')) continue;
-        const hw = m.bw / 2 + rad;
-        if (Math.abs(nx - m.pos.x) < hw && Math.abs(nz - m.pos.z) < hw && ny > m.pos.y - rad && ny < m.pos.y + m.bh + rad) { this.impact(nx, ny, nz, m); return false; }
+        if (mobHit(m, nx, ny, nz, rad)) {
+          if (m.def.enderman) { m.dodge(); continue; }
+          this.impact(nx, ny, nz, m); return false;
+        }
       }
       for (const pl of g.allPlayers()) {
         if (pl === this.owner || !pl.targetable) continue;

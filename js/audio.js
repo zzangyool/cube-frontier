@@ -113,7 +113,7 @@ const Sound = {
   },
 
   mob(type, kind, x, y, z) {
-    const d = this.spatial(x, y, z, kind === 'idle' ? 16 : 22);
+    const d = this.spatial(x, y, z, type === 'ender_dragon' ? 140 : kind === 'idle' ? 16 : 22);
     if (!d) return;
     const r = 0.9 + Math.random() * 0.2, R = Math.random;
     switch (type + '.' + kind) {
@@ -250,7 +250,56 @@ const Sound = {
       case 'wither_skeleton.idle': for (let i = 0; i < 5; i++) this.noiseBurst('bandpass', 1600 * r, 5, 0.04, 0.4, i * 0.07 + R() * 0.02, 1, d); break;
       case 'wither_skeleton.hurt': for (let i = 0; i < 4; i++) this.noiseBurst('bandpass', 1500 + R() * 900, 5, 0.04, 0.45, i * 0.04, 1, d); break;
       case 'wither_skeleton.death': for (let i = 0; i < 10; i++) this.noiseBurst('bandpass', 1300 + R() * 1000, 5, 0.04, 0.4, i * 0.05 + R() * 0.03, 1, d); break;
+      // ----- the End -----
+      case 'enderman.idle':   // a low, warbling murmur
+        this.voice(d, { type: 'sawtooth', f0: 70 * r, f1: 55 * r, dur: 1.1, gain: 0.16, filter: 'lowpass', ff: 420, q: 6, vib: 11, vibDepth: 14, sustain: true, attack: 0.2 });
+        this.voice(d, { type: 'sine', f0: 640 * r, f1: 420 * r, dur: 0.5, gain: 0.04, vib: 30, vibDepth: 60, delay: 0.4 });
+        break;
+      case 'enderman.scream':   // the shriek when it's provoked
+        this.voice(d, { type: 'sawtooth', f0: 380 * r, f1: 1500 * r, dur: 0.9, gain: 0.2, filter: 'bandpass', ff: 1800, q: 1.5, vib: 24, vibDepth: 120 });
+        this.voice(d, { type: 'square', f0: 140 * r, f1: 110 * r, dur: 1.0, gain: 0.07, filter: 'lowpass', ff: 600, vib: 13, vibDepth: 20 });
+        break;
+      case 'enderman.hurt': this.voice(d, { type: 'sawtooth', f0: 300 * r, f1: 140 * r, dur: 0.35, gain: 0.2, filter: 'bandpass', ff: 900, q: 2, vib: 30, vibDepth: 50 }); break;
+      case 'enderman.death':
+        this.voice(d, { type: 'sawtooth', f0: 260 * r, f1: 50 * r, dur: 1.4, gain: 0.2, filter: 'bandpass', ff: 700, q: 2, vib: 18, vibDepth: 60, sustain: true });
+        this.enderTp(x, y, z);
+        break;
+      case 'silverfish.idle': for (let i = 0; i < 4; i++) this.noiseBurst('highpass', 5200 * r, 3, 0.03, 0.18, i * 0.05, 1, d); break;
+      case 'silverfish.hurt': this.voice(d, { type: 'square', f0: 2200 * r, f1: 1600 * r, dur: 0.1, gain: 0.05 }); this.noiseBurst('highpass', 4800, 2, 0.08, 0.25, 0, 1, d); break;
+      case 'silverfish.death': this.voice(d, { type: 'square', f0: 2000 * r, f1: 700 * r, dur: 0.3, gain: 0.05 }); break;
+      case 'ender_dragon.idle': case 'ender_dragon.growl':   // a deep, rolling growl
+        this.voice(d, { type: 'sawtooth', f0: 75 * r, f1: 52 * r, dur: 1.8, gain: 0.32, filter: 'lowpass', ff: 380, q: 5, vib: 7, vibDepth: 8, sustain: true, attack: 0.25 });
+        this.noiseBurst('lowpass', 260, 1, 1.5, 0.3, 0.1, 0.5, d);
+        break;
+      case 'ender_dragon.roar':
+        this.voice(d, { type: 'sawtooth', f0: 120 * r, f1: 70 * r, dur: 1.6, gain: 0.34, filter: 'bandpass', ff: 600, q: 1.4, vib: 9, vibDepth: 25, sustain: true, attack: 0.1 });
+        this.noiseBurst('bandpass', 900, 0.8, 1.3, 0.35, 0, 0.7, d);
+        break;
+      case 'ender_dragon.flap': this.noiseBurst('lowpass', 320, 0.7, 0.45, 0.55, 0, 0.5, d); this.noiseBurst('lowpass', 260, 0.7, 0.4, 0.4, 0.32, 0.45, d); break;
+      case 'ender_dragon.shoot': this.noiseBurst('bandpass', 700, 1, 0.6, 0.5, 0, 0.7, d); this.voice(d, { type: 'sawtooth', f0: 220, f1: 90, dur: 0.5, gain: 0.15, filter: 'lowpass', ff: 700 }); break;
+      case 'ender_dragon.hurt': this.voice(d, { type: 'sawtooth', f0: 160 * r, f1: 90 * r, dur: 0.6, gain: 0.3, filter: 'bandpass', ff: 700, q: 2, vib: 12, vibDepth: 25 }); break;
+      case 'ender_dragon.death':
+        this.voice(d, { type: 'sawtooth', f0: 150 * r, f1: 40 * r, dur: 6, gain: 0.32, filter: 'bandpass', ff: 600, q: 1.2, vib: 6, vibDepth: 30, sustain: true, attack: 0.2 });
+        this.noiseBurst('lowpass', 400, 1, 5, 0.3, 0, 0.4, d);
+        break;
     }
+  },
+  // an X더맨 (or a pearl's thrower) vanishing and appearing: a quick wobbling whoosh
+  enderTp(x, y, z) {
+    const d = this.spatial(x, y, z, 18);
+    if (!d) return;
+    this.voice(d, { type: 'sine', f0: 420, f1: 1300, dur: 0.35, gain: 0.18, vib: 35, vibDepth: 120 });
+    this.noiseBurst('bandpass', 1600, 1.2, 0.3, 0.25, 0, 1, d);
+  },
+  // an X더 포탈 opening: a huge chord heard everywhere
+  endPortalOpen() {
+    if (!this.ctx) return;
+    [130.8, 196, 261.6, 311.1, 392].forEach((f, i) => this.tone(f, 4.5, i < 2 ? 'sawtooth' : 'triangle', 0.09, f * 0.99, i * 0.03));
+    this.noiseBurst('lowpass', 500, 0.7, 3.5, 0.4, 0, 0.4);
+  },
+  eyePlace(x, y, z) {
+    const d = this.spatial(x, y, z, 16);
+    if (d) { this.tone(880, 0.25, 'triangle', 0.15, 1320, 0, d); this.noiseBurst('bandpass', 2400, 2, 0.12, 0.3, 0, 1, d); }
   },
   // ---- the newer things: chests, buckets, experience, enchanting, trading, fishing, throwing ----
   chest(open, x, y, z) {
@@ -346,23 +395,32 @@ const Sound = {
     const d = this.spatial(x, y, z, 12);
     if (d) this.noiseBurst('highpass', 2000, 0.8, 0.35, 0.4, 0, 1, d);
   },
-  // the Nether: a low rumbling drone, and darker music
-  setNether(on) {
-    this.netherMood = on;
+  // the Nether: a low rumbling drone and darker music; the End: a thin hollow wind and strange music
+  setDimension(dim) {
+    if (dim === this.dimMood) return;
+    this.dimMood = dim;
+    this.netherMood = dim === 'nether';
     const ctx = this.ctx;
     if (!ctx) return;
-    if (on && !this.netherSrc) {
+    if (this.netherSrc) this.stopDrone();
+    if (dim !== 'overworld') {
+      const end = dim === 'end';
       const src = ctx.createBufferSource();
-      src.buffer = this.noise; src.loop = true; src.playbackRate.value = 0.25;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 140; lp.Q.value = 2;
+      src.buffer = this.noise; src.loop = true; src.playbackRate.value = end ? 0.6 : 0.25;
+      const lp = ctx.createBiquadFilter(); lp.type = end ? 'bandpass' : 'lowpass'; lp.frequency.value = end ? 420 : 140; lp.Q.value = end ? 4 : 2;
       const g = ctx.createGain(); g.gain.value = 0;
       const lfo = ctx.createOscillator(), lg = ctx.createGain();
-      lfo.frequency.value = 0.07; lg.gain.value = 60; lfo.connect(lg); lg.connect(lp.frequency);
+      lfo.frequency.value = end ? 0.05 : 0.07; lg.gain.value = end ? 180 : 60; lfo.connect(lg); lg.connect(lp.frequency);
       src.connect(lp); lp.connect(g); g.connect(this.sfx);
       src.start(); lfo.start();
-      g.gain.setTargetAtTime(0.5, ctx.currentTime, 1.5);
+      g.gain.setTargetAtTime(end ? 0.22 : 0.5, ctx.currentTime, 1.5);
       this.netherSrc = src; this.netherLfo = lfo; this.netherGain = g;
-    } else if (!on && this.netherSrc) {
+    }
+  },
+  setNether(on) { this.setDimension(on ? 'nether' : 'overworld'); },
+  stopDrone() {
+    const ctx = this.ctx;
+    if (this.netherSrc) {
       const src = this.netherSrc, lfo = this.netherLfo;
       this.netherGain.gain.setTargetAtTime(0, ctx.currentTime, 0.6);
       setTimeout(() => { try { src.stop(); lfo.stop(); } catch (e) { /* already stopped */ } }, 3000);
@@ -526,12 +584,12 @@ const Sound = {
   },
   playPhrase() {
     const ctx = this.ctx;
-    // in the Nether: low, minor and slow
-    const dark = !!this.netherMood;
-    const roots = dark ? [130.81, 116.54, 98.0] : [261.63, 220.0, 174.61, 196.0]; // C A F G (Nether: C Bb G)
-    const scale = dark ? [0, 3, 5, 6, 7, 10, 12, 15] : [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
+    // in the Nether: low, minor and slow; in the End: drifting whole tones
+    const dark = !!this.netherMood, end = this.dimMood === 'end';
+    const roots = end ? [110, 123.47, 98.0] : dark ? [130.81, 116.54, 98.0] : [261.63, 220.0, 174.61, 196.0]; // C A F G (Nether: C Bb G)
+    const scale = end ? [0, 2, 4, 6, 8, 10, 12, 14, 16] : dark ? [0, 3, 5, 6, 7, 10, 12, 15] : [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
     const root = roots[Math.random() * roots.length | 0];
-    const base = dark ? 196.0 : 261.63;
+    const base = end ? 220 : dark ? 196.0 : 261.63;
     let t = ctx.currentTime + 0.1;
     const n = 6 + (Math.random() * 8 | 0);
     this.note(root / 2, t, 6, 0.16);

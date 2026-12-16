@@ -657,7 +657,7 @@ function pickAnimal() {
   return 'pig';
 }
 
-let GLOW_MAT = null, SHADOW_TEX = null, ARROW_GEO = null;
+let GLOW_MAT = null, ENDER_GLOW_MAT = null, SHADOW_TEX = null, ARROW_GEO = null;
 // what a mob holds: an item's icon, or a golden sword (an item this game doesn't have)
 const _heldTex = {};
 function heldTexture(k) {
@@ -678,6 +678,7 @@ function buildMobAssets() {
   }
   MobAtlas.finish();
   GLOW_MAT = new THREE.MeshBasicMaterial({ color: 0xff3030 });
+  ENDER_GLOW_MAT = new THREE.MeshBasicMaterial({ color: 0xe070ff });
   // soft round shadow
   const c = document.createElement('canvas'); c.width = c.height = 32;
   const ctx = c.getContext('2d');
@@ -765,8 +766,10 @@ class Mob {
     this.vc = o.vc || null;       // villager / golem: the village well [x, z]
     this.brightness = 1;
     this.removed = false;
+    this.carried = 0;                 // X더맨: the block it carries
     this.buildModel();
     this.setSize();
+    if (this.def.init) this[this.def.init](o);
   }
 
   get baby() { return this.age < 0; }
@@ -805,7 +808,7 @@ class Mob {
       if (ps.r) pivot.rotation.set(ps.r[0], ps.r[1], ps.r[2]);
       pivot.userData.base = pivot.rotation.clone();
       pivot.userData.spec = ps;
-      const mat = ps.mat === 'wool' ? this.woolMat : ps.mat === 'robe' ? this.robeMat : ps.mat === 'glow' ? GLOW_MAT : ps.mat === 'collar' ? this.collarMat : this.mat;
+      const mat = ps.mat === 'wool' ? this.woolMat : ps.mat === 'robe' ? this.robeMat : ps.mat === 'glow' ? GLOW_MAT : ps.mat === 'glowP' ? ENDER_GLOW_MAT : ps.mat === 'collar' ? this.collarMat : this.mat;
       const mesh = new THREE.Mesh(ps.geo, mat);
       if (ps.o) mesh.position.set(ps.o[0] / 16, ps.o[1] / 16, ps.o[2] / 16);
       pivot.add(mesh);
@@ -871,6 +874,7 @@ class Mob {
     if (this.collarMat) this.collarMat.dispose();
     if (this.bowMat) { this.bowMat.dispose(); this.bowMesh.geometry.dispose(); }
     if (this.goldMat) { this.goldMat.dispose(); this.goldMesh.geometry.dispose(); }
+    if (this.carryMesh) { this.carryMesh.material.dispose(); if (this.carryMesh.userData.flat) this.carryMesh.geometry.dispose(); }
     this.shadowMat.dispose(); this.shadow.geometry.dispose();
   }
 
@@ -940,6 +944,14 @@ class Mob {
 
   physics(dt) {
     const def = this.def, v = this.vel;
+    if (def.static) return;   // an end crystal stays where it is
+    // the dragon flies through everything (breaking what it can)
+    if (def.noclip) {
+      this.pos.addScaledVector(v, dt);
+      this.onGround = false; this.collidedH = false; this.fallPeak = null;
+      if (this.pos.y < -30) this.hurt(1000, null, 0, false);
+      return;
+    }
     // a ghast floats where it likes: no gravity, it eases towards the velocity it wants
     if (def.flies) {
       const a = Math.min(1, 1.6 * dt), f = this.alive ? this.fly : { x: 0, y: -0.5, z: 0 };
@@ -996,6 +1008,7 @@ class Mob {
   hurt(dmg, src, kb, byPlayer, byMob, fire) {
     if (!this.alive || dmg <= 0) return false;
     if (this.mgr.remote) return this.game.net.hitMob(this, dmg, src, kb, fire, this.looting);
+    if (this.def.crystal) { this.shatterCrystal(byPlayer); return true; }   // any hit blows an end crystal up
     if (this.def.heavy) kb = 0;   // iron golems don't get knocked back
     if (this.invuln > 0) {
       // during the invulnerability window only a stronger hit counts (for the difference)
@@ -1032,6 +1045,9 @@ class Mob {
       if ((this.def.hostile || this.def.golem) && !(this.def.golem && byMob.def.golem)) this.target = byMob;
       if (timid) { this.panicT = 4; this.panicTurn = 0; this.panicFrom = { x: byMob.pos.x, z: byMob.pos.z }; this.path = null; }
     } else if (timid && (this.fire > 0 || this.inLava)) { this.panicT = Math.max(this.panicT, 3); }
+    if (this.def.boss) this.perchHurt = (this.perchHurt || 0) + dmg;
+    // an X더맨 turns on whoever hurt it, and often teleports away
+    if (this.def.enderman && this.health > 0) this.enderHurt(byPlayer, byMob);
     // a kill by a tamed wolf counts as its owner's (drops and experience)
     this.killedByPlayer = !!byPlayer || !!(byMob && byMob.def && byMob.def.wolf && byMob.owner);
     if (this.health <= 0) this.die(this.killedByPlayer);
@@ -1763,6 +1779,7 @@ class Mob {
     if (!this.alive) {
       this.deathT += dt;
       this.moving = false; this.wantJump = false;
+      if (this.def.boss) return this.dyingBoss(dt);
       this.physics(dt);
       if (this.deathT >= 1) { this.poof(); return false; }
       return true;
@@ -1773,7 +1790,9 @@ class Mob {
     if (!this.alive) return true;
     const def = this.def;
     if (this.angryT > 0 && !def.wolf) this.angryT -= dt;
-    if (def.ghast) this.thinkGhast(dt);
+    if (def.think) this[def.think](dt);
+    else if (def.static) { /* an end crystal just floats */ }
+    else if (def.ghast) this.thinkGhast(dt);
     else if (def.blaze) this.thinkBlaze(dt);
     else if (def.cube) this.thinkCube(dt);
     else if (def.hostile) this.thinkHostile(dt);
@@ -1872,6 +1891,26 @@ class Mob {
           pv.position.set(Math.cos(a) * s.rad / 16, (s.p[1] + Math.sin(t * 2.5 + s.k + s.ring) * 1.2) / 16, Math.sin(a) * s.rad / 16);
           break;
         }
+        case 'sfseg':
+          // a silverfish wriggles
+          pv.rotation.y = Math.sin(this.walkPhase * 1.5 + s.i * 0.9) * (0.12 + this.walkAmt * 0.3);
+          break;
+        case 'crys':
+          // an end crystal's nested cubes turn, each its own way
+          pv.rotation.set(s.i === 0 ? 0.6 : t * (s.i === 1 ? 1.7 : -2.3), t * (s.i === 0 ? 1.2 : 0.9), s.i === 2 ? t * 1.3 : 0.785);
+          break;
+        case 'dneck':
+          // the dragon's neck and tail sway in a wave
+          pv.rotation.x = Math.sin(t * 1.4 - s.i * 0.5) * 0.06 + (s.i === 0 ? -0.1 : 0.03);
+          pv.rotation.y = Math.sin(t * 0.9 - s.i * 0.6) * 0.08;
+          break;
+        case 'dtail':
+          pv.rotation.y = Math.sin(t * 1.6 - s.i * 0.55) * 0.1;
+          pv.rotation.x = Math.sin(t * 1.1 - s.i * 0.4) * 0.04 + (s.i === 0 ? 0.08 : 0);
+          break;
+        case 'djaw': pv.rotation.x = this.aiming || !this.alive ? 0.55 + Math.sin(t * 9) * 0.05 : 0.04; break;
+        case 'dleg': pv.rotation.x = 0.9; break;
+        case 'dwing': case 'dwing2': break;   // (the dragon's own animation moves its wings)
         case 'tail':
           // a tamed wolf's tail is held higher the healthier it is; it wags when it's happy
           pv.rotation.x = this.owner ? 0.35 + (this.health / 20) * 0.75 : this.angryT > 0 || this.target ? 1.2 : 0.7;
@@ -1889,6 +1928,7 @@ class Mob {
       for (const k of ['leg2', 'leg3']) if (sit) this.parts[k].rotation.x = -1.2;
       for (const k of ['leg0', 'leg1']) if (sit) this.parts[k].rotation.x = 0.45;
     }
+    if (def.sync) this[def.sync](dt, t);
     // a ghast opens its eyes and mouth to shoot
     if (def.ghast) { this.parts.faceA.visible = !this.aiming; this.parts.faceB.visible = this.aiming; }
     // a magma cube stretches as it jumps and squashes as it lands
@@ -1908,7 +1948,7 @@ class Mob {
       const f = Math.min(1, this.fuse / 1.5);
       this.body.scale.set(1 + f * 0.35, 1 + f * 0.12, 1 + f * 0.35);
     }
-    if (!this.alive) {
+    if (!this.alive && !def.boss) {
       const k = Math.min(1, this.deathT / 0.5);
       this.body.rotation.z = k * Math.PI / 2;
       this.body.position.y = k * def.w * 0.25 / (def.scale || 1);
@@ -1945,6 +1985,17 @@ class Mob {
     }
   }
 }
+
+// is the point (x, y, z) inside mob m (grown by pad)? The dragon is made of several boxes.
+function mobHit(m, x, y, z, pad) {
+  if (m.def.boss && m.hitBoxes) return m.hitBoxes().some(b => x > b[0] - pad && x < b[3] + pad && y > b[1] - pad && y < b[4] + pad && z > b[2] - pad && z < b[5] + pad);
+  const hw = m.bw / 2 + pad;
+  return Math.abs(x - m.pos.x) < hw && Math.abs(z - m.pos.z) < hw && y > m.pos.y - pad && y < m.pos.y + m.bh + pad;
+}
+
+// the colour slot of a mob's LAN snapshot row: a sheep's fleece, a villager's job, a magma cube's size, the dragon's
+// health, the block an X더맨 carries
+function mobNetColor(m) { return m.def.boss ? Math.max(0, Math.ceil(m.health)) : m.def.enderman ? (m.carried || 0) : m.color; }
 
 // ======================================================================
 class Arrow {
@@ -2038,8 +2089,8 @@ class Arrow {
         }
         for (const m of this.mgr.mobs) {
           if (!m.alive) continue;
-          const hw = m.bw / 2 + 0.12;
-          if (Math.abs(nx - m.pos.x) < hw && Math.abs(nz - m.pos.z) < hw && ny > m.pos.y - 0.1 && ny < m.pos.y + m.bh + 0.1) {
+          if (mobHit(m, nx, ny, nz, 0.12)) {
+            if (m.def.enderman) { m.dodge(); continue; }   // X더맨 teleport out of an arrow's way
             if (m.hurt(dmg, { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, 4 + this.punch * 4, this.owner || true) && this.flame) m.fire = Math.max(m.fire, 5);
             Sound.arrowHit(nx, ny, nz);
             return false;
@@ -2174,7 +2225,7 @@ class MobManager {
   }
   // the owner attacked something: their wolves join in (not against creepers or their own wolves)
   ownerAttacked(pl, victim) {
-    if (victim.def.creeper || (victim.def.wolf && victim.owner === this.nameOf(pl))) return;
+    if (victim.def.creeper || victim.def.crystal || (victim.def.wolf && victim.owner === this.nameOf(pl))) return;
     this.ownWolves(pl, w => { if (w !== victim) w.target = victim; });
   }
   // something hurt the owner: their wolves go for it
@@ -2303,6 +2354,18 @@ class MobManager {
     if (this.remote) return;
     const key = c.key;
     if (inNether(c.cx * CS)) { this.spawned.add(key); return; }   // no animals or villages in the Nether
+    if (inEnd(c.cx * CS)) {
+      // the End: no animals, only the crystals on the towers (saved like animals once they exist)
+      const saved = this.stored.get(key);
+      if (saved) { this.stored.delete(key); for (const o of saved) if (MOB_DEFS[o.t]) this.add(o.t, o.x, o.y, o.z, o); }
+      if (this.spawned.has(key)) return;
+      this.spawned.add(key);
+      for (const p of this.game.world.end.pillars) {
+        const x = END_X + p.x;
+        if ((x >> 4) === c.cx && (p.z >> 4) === c.cz) this.add('end_crystal', x + 0.5, p.h + 2, p.z + 0.5);
+      }
+      return;
+    }
     // villagers and the iron golem of a village built here
     if (!this.vspawned.has(key)) {
       this.vspawned.add(key);
@@ -2338,7 +2401,7 @@ class MobManager {
     if (this.remote) return;
     for (let i = this.mobs.length - 1; i >= 0; i--) {
       const m = this.mobs[i];
-      if ((Math.floor(m.pos.x) >> 4) !== c.cx || (Math.floor(m.pos.z) >> 4) !== c.cz) continue;
+      if (m.def.boss || (Math.floor(m.pos.x) >> 4) !== c.cx || (Math.floor(m.pos.z) >> 4) !== c.cz) continue;   // (the dragon flies on over unloaded land)
       if (!m.def.hostile && m.alive) {
         if (!this.stored.has(c.key)) this.stored.set(c.key, []);
         this.stored.get(c.key).push(m.toJSON());
@@ -2376,14 +2439,16 @@ class MobManager {
       const s = this.findSpawnSpot(24, 60, false, p);
       if (!s) continue;
       if (inNether(s.x)) { this.spawnNether(s, players); if (this.count(true) >= this.hostileCap()) return; continue; }
+      if (inEnd(s.x)) { this.spawnEnd(s, players); if (this.count(true) >= this.hostileCap()) return; continue; }
       const l = g.world.getLight(s.x, s.y, s.z);
       const sky = Math.round((l >> 4) - (1 - this.dayFactor) * 11);
       if ((l & 15) !== 0 || sky > 7) continue;
       if (players.some(pl => Math.hypot(s.x + 0.5 - pl.pos.x, s.y - pl.pos.y, s.z + 0.5 - pl.pos.z) < 24)) continue;
-      const r = Math.random() * 4;
-      const type = r < 1 ? 'zombie' : r < 2 ? 'skeleton' : r < 3 ? 'spider' : 'creeper';
+      // (an X더맨 now and then, alone or a few together, like the original)
+      const r = Math.random() * 4.2;
+      const type = r < 1 ? 'zombie' : r < 2 ? 'skeleton' : r < 3 ? 'spider' : r < 4 ? 'creeper' : 'enderman';
       if (type === 'spider' && !(PF.clear(g.world, s.x + 1, s.y, s.z, 1) || PF.clear(g.world, s.x - 1, s.y, s.z, 1))) continue;
-      const n = rnd(1, 3);
+      const n = type === 'enderman' ? rnd(1, 2) : rnd(1, 3);
       let spawned = 0;
       for (let i = 0; i < n * 3 && spawned < n; i++) {
         const x = s.x + (i ? rnd(-2, 2) : 0), z = s.z + (i ? rnd(-2, 2) : 0);
@@ -2417,12 +2482,14 @@ class MobManager {
       n = rnd(1, 2);
     } else {
       const bi = nether.biome(s.x, s.z);
-      if (bi === NB_WASTES) type = r < 0.55 ? 'zombified_piglin' : r < 0.8 ? 'ghast' : 'magma_cube';
-      else if (bi === NB_SOUL) type = r < 0.45 ? 'skeleton' : 'ghast';
+      // (X더맨 live in the warped forest, and a few in the soul sand valleys and the wastes)
+      if (bi === NB_WASTES) type = r < 0.53 ? 'zombified_piglin' : r < 0.78 ? 'ghast' : r < 0.96 ? 'magma_cube' : 'enderman';
+      else if (bi === NB_SOUL) type = r < 0.4 ? 'skeleton' : r < 0.85 ? 'ghast' : 'enderman';
       else if (bi === NB_CRIMSON) type = r < 0.65 ? 'piglin' : 'zombified_piglin';
-      else if (r < 0.1) type = 'zombified_piglin';
+      else if (r < 0.08) type = 'zombified_piglin';
+      else if (r < 0.6) type = 'enderman';
       else return;
-      n = type === 'ghast' ? 1 : type === 'magma_cube' || type === 'skeleton' ? rnd(1, 2) : rnd(2, 4);
+      n = type === 'ghast' ? 1 : type === 'magma_cube' || type === 'skeleton' || type === 'enderman' ? rnd(1, 2) : rnd(2, 4);
     }
     if (type === 'ghast') {
       // a ghast needs a 5 x 5 x 5 room of air to float in
@@ -2445,10 +2512,36 @@ class MobManager {
     }
   }
 
+  // the End: X더맨 on the end stone, in any light
+  spawnEnd(s, players) {
+    const g = this.game, w = g.world;
+    if (s.below !== B.END_STONE) return;
+    if (players.some(pl => Math.hypot(s.x + 0.5 - pl.pos.x, s.y - pl.pos.y, s.z + 0.5 - pl.pos.z) < 24)) return;
+    const n = rnd(1, 4);
+    let made = 0;
+    for (let i = 0; i < n * 3 && made < n; i++) {
+      const x = s.x + (i ? rnd(-3, 3) : 0), z = s.z + (i ? rnd(-3, 3) : 0);
+      for (let dy = 1; dy >= -1; dy--) {
+        const y = s.y + dy;
+        if (w.getBlock(x, y - 1, z) !== B.END_STONE || !PF.standable(w, x, y, z, 3)) continue;
+        if (this.addClear('enderman', x + 0.5, y, z + 0.5)) made++;
+        break;
+      }
+    }
+  }
+
+  // an end crystal set down by a player on obsidian or bedrock (four on the exit portal bring the dragon back)
+  placeCrystal(x, y, z) {
+    if (this.remote) { this.game.net.send({ t: 'crystal', x, y, z }); return null; }
+    const m = this.add('end_crystal', x, y, z);
+    this.game.endFight.checkRitual();
+    return m;
+  }
+
   spawnPassive() {
     const g = this.game, players = g.allPlayers();
     const p = players[Math.floor(Math.random() * players.length)].pos;
-    if (inNether(p.x)) return;
+    if (inNether(p.x) || inEnd(p.x)) return;
     let near = 0;
     for (const m of this.mobs) if ((m.def.animal || m.def.wolf) && m.pos.distanceTo(p) < 96) near++;
     if (near >= PASSIVE_CAP) return;
@@ -2471,7 +2564,7 @@ class MobManager {
   }
 
   removeHostiles() {
-    for (let i = this.mobs.length - 1; i >= 0; i--) if (this.mobs[i].def.hostile) { this.mobs[i].dispose(); this.mobs.splice(i, 1); }
+    for (let i = this.mobs.length - 1; i >= 0; i--) if (this.mobs[i].def.hostile && !this.mobs[i].def.boss) { this.mobs[i].dispose(); this.mobs.splice(i, 1); }
   }
 
   // ---------- combat helpers ----------
@@ -2479,6 +2572,13 @@ class MobManager {
     let best = null, bt = maxDist;
     for (const m of this.mobs) {
       if (!m.alive) continue;
+      if (m.hitBoxes && m.def.boss) {
+        for (const b of m.hitBoxes()) {
+          const t = rayAABB(ox, oy, oz, dx, dy, dz, b[0], b[1], b[2], b[3], b[4], b[5], bt);
+          if (t >= 0 && t <= bt) { bt = t; best = m; }
+        }
+        continue;
+      }
       const hw = m.bw / 2 + 0.05;
       const t = rayAABB(ox, oy, oz, dx, dy, dz, m.pos.x - hw, m.pos.y, m.pos.z - hw, m.pos.x + hw, m.pos.y + m.bh + 0.05, m.pos.z + hw, bt);
       if (t >= 0 && t <= bt) { bt = t; best = m; }
@@ -2488,7 +2588,7 @@ class MobManager {
 
   intersectsBlock(x, y, z) {
     for (const m of this.mobs) {
-      if (!m.alive) continue;
+      if (!m.alive || m.def.boss) continue;
       const hw = m.bw / 2;
       if (x + 1 > m.pos.x - hw && x < m.pos.x + hw && z + 1 > m.pos.z - hw && z < m.pos.z + hw && y + 1 > m.pos.y && y < m.pos.y + m.bh) return true;
     }
@@ -2502,7 +2602,7 @@ class MobManager {
     if (this.remote) { this.updateRemote(dt); return; }
     const players = g.allPlayers();
     const diff = this.difficulty;
-    if (diff === 0 && this.count(true)) this.removeHostiles();
+    if (diff === 0 && this.mobs.some(m => m.def.hostile && !m.def.boss)) this.removeHostiles();
 
     this.spawnT -= dt;
     if (this.spawnT <= 0) { this.spawnT = 0.3; if (diff > 0) this.spawnHostiles(); }
@@ -2517,11 +2617,13 @@ class MobManager {
         const dx = m.pos.x - pl.pos.x, dz = m.pos.z - pl.pos.z, dy = m.pos.y - pl.pos.y;
         d = Math.min(d, Math.sqrt(dx * dx + dy * dy + dz * dz));
       }
-      if (m.def.hostile && (d > DESPAWN_FAR || (d > DESPAWN_NEAR && !m.target && Math.random() < dt / 40))) {
+      // (an X더맨 holding a block stays, like the original)
+      if (m.def.hostile && !m.def.boss && !m.carried && (d > DESPAWN_FAR || (d > DESPAWN_NEAR && !m.target && Math.random() < dt / 40))) {
         m.dispose(); L.splice(i, 1); continue;
       }
       const c = w.getChunk(Math.floor(m.pos.x) >> 4, Math.floor(m.pos.z) >> 4);
-      if (!c || !c.light || d > SIM_DIST) continue;   // frozen
+      // (the dragon flies on over unloaded land, as long as someone is within 300 blocks)
+      if (m.def.boss ? d > 300 : (!c || !c.light || d > SIM_DIST)) continue;   // frozen
       if (!m.update(dt)) { m.dispose(); L.splice(i, 1); continue; }
       m.syncModel(dt);
     }
@@ -2554,10 +2656,10 @@ class MobManager {
     const L = this.mobs, pl = this.game.player, f = Math.min(1, dt * 6);
     for (let i = 0; i < L.length; i++) {
       const a = L[i];
-      if (!a.alive) continue;
+      if (!a.alive || a.def.noPush) continue;
       for (let j = i + 1; j < L.length; j++) {
         const b = L[j];
-        if (!b.alive) continue;
+        if (!b.alive || b.def.noPush) continue;
         const r = (a.bw + b.bw) / 2;
         const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
         if (Math.abs(dx) >= r || Math.abs(dz) >= r) continue;
@@ -2631,6 +2733,9 @@ class MobManager {
       m.angryT = fl & 1024 ? 1 : 0;
       if (!!(fl & 2048) !== m.baby) m.setBaby(!!(fl & 2048));
       m.loveT = fl & 4096 ? 1 : 0;
+      // (the colour slot carries the dragon's health and the block an X더맨 holds)
+      if (m.def.boss && dT < 0) m.health = col;
+      else if (m.def.enderman && (m.carried || 0) !== col) m.setCarried(col);
       if (dT >= 0 && m.deathT < 0) { m.deathT = dT; m.health = 0; }
     }
     for (let i = this.mobs.length - 1; i >= 0; i--) {
@@ -2661,6 +2766,7 @@ class MobManager {
       if (m.swingT > 0) m.swingT -= dt;
       if (m.localInvuln > 0) m.localInvuln -= dt;
       if (m.deathT >= 0) m.deathT += dt;
+      if (m.def.boss) { m.vel.y = 0; if (m.deathT < 0) m.lookYaw = m.bodyYaw; }
       m.fuse = m.fuseOn ? Math.min(1.5, m.fuse + dt) : Math.max(0, m.fuse - dt);
       if (m.loveT > 0 && Math.random() < dt * 3) g.particles.emit(m.pos.x + (Math.random() - 0.5) * 0.6, m.pos.y + m.bh + 0.2, m.pos.z + (Math.random() - 0.5) * 0.6, 1, 0.25, 0.35, 0, 0.8, 0, 0.8, -0.3, 0.16);
       if (m.fire > 0 && Math.random() < dt * 14) {
@@ -2670,7 +2776,7 @@ class MobManager {
       }
       m.syncModel(dt);
       // mobs still push this player around
-      if (!m.alive || g.state === 'dead' || pl.flying) continue;
+      if (!m.alive || m.def.noPush || g.state === 'dead' || pl.flying) continue;
       const r = (m.bw + P_W) / 2, dx = pl.pos.x - m.pos.x, dz = pl.pos.z - m.pos.z;
       if (Math.abs(dx) >= r || Math.abs(dz) >= r || pl.pos.y > m.pos.y + m.bh || m.pos.y > pl.pos.y + P_H) continue;
       const d = Math.hypot(dx, dz) || 0.01, push = (r - d) * Math.min(1, dt * 6) * 0.3;

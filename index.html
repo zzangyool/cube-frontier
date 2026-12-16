@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>큐브 프론티어 - Cube Frontier</title>
   <link rel="icon" href="data:,">
-  <meta name="claude:search" content="A browser 3D voxel sandbox game with block building, mining, crafting and survival. Players explore an endless procedurally generated world of plains, forests, mountains, oceans, rivers, beaches and caves, with villages of villagers and iron golems, in survival, creative or spectator mode. Pixel-style textures and UI with a hotbar, health, armor, hunger and experience bars, armor, farming, chests, beds, flowing water and lava with buckets, fishing, enchanting, villager trading, tameable wolves, chickens, creepers, animal breeding, dungeons, spawn eggs, a day and night cycle, rain, snow and thunderstorms, and a Nether dimension reached through obsidian portals, with lava seas, crimson and warped forests, soul sand valleys, ghasts, blazes, piglins, magma cubes and nether fortresses. Similar to block-building sandbox games.">
+  <meta name="claude:search" content="A browser 3D voxel sandbox game with block building, mining, crafting and survival. Players explore an endless procedurally generated world of plains, forests, mountains, oceans, rivers, beaches and caves, with villages of villagers and iron golems, in survival, creative or spectator mode. Pixel-style textures and UI with a hotbar, health, armor, hunger and experience bars, armor, farming, chests, beds, flowing water and lava with buckets, fishing, enchanting, villager trading, tameable wolves, chickens, creepers, animal breeding, dungeons, spawn eggs, a day and night cycle, rain, snow and thunderstorms, a Nether dimension reached through obsidian portals, with lava seas, crimson and warped forests, soul sand valleys, ghasts, blazes, piglins, magma cubes and nether fortresses, and an End dimension: strongholds with portal rooms found by throwing eyes, endermen that teleport and carry blocks, a floating island of end stone with obsidian towers and healing crystals, a dragon boss fight, gateways to outer islands with chorus plants. Similar to block-building sandbox games.">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -23,6 +23,7 @@
     <div id="attack-ind"><div></div></div>
     <div id="debug" class="hidden"></div>
     <div id="mode-badge"></div>
+    <div id="boss-bar" class="hidden"><div id="boss-name"></div><div class="boss-track"><div id="boss-fill"></div></div></div>
     <div id="toast"></div>
     <div id="chat-wrap"><div id="chat"></div><div id="chat-suggest" class="hidden"></div><input id="chat-input" class="hidden" type="text" maxlength="120" placeholder="메시지를 입력하고 Enter (/: 명령어, ESC: 취소)"></div>
     <div id="item-name"></div>
@@ -164,6 +165,7 @@
         <tr><td>우클릭 (상자 / 침대 / 마법 부여대)</td><td>열기 / 밤에 잠자기 / 마법 부여</td></tr>
         <tr><td>우클릭 (주민 / 동물 / 늑대)</td><td>거래 / 먹이 주기(번식) / 뼈로 길들이기·앉히기</td></tr>
         <tr><td>우클릭 (양동이 / 낚싯대 / 달걀)</td><td>물·용암 담기와 붓기 / 던지고 낚기 / 던지기</td></tr>
+        <tr><td>우클릭 (X더 진주 / X더의 눈 / X드 수정)</td><td>던져서 순간이동 / 던져서 유적 찾기·포탈 틀에 넣기 / 흑요석·기반암 위에 놓기</td></tr>
         <tr><td>T / Enter</td><td>채팅</td></tr>
         <tr><td>/</td><td>명령어 입력 (사용 가능한 명령어가 표시되고 Tab으로 자동완성)</td></tr>
         <tr><td>F3</td><td>디버그 정보</td></tr>
@@ -266,6 +268,7 @@
   <script src="js/fluids.js"></script>
   <script src="js/village.js"></script>
   <script src="js/nether.js"></script>
+  <script src="js/end.js"></script>
   <script src="js/mesher.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/sky.js"></script>
@@ -274,6 +277,7 @@
   <script src="js/enchant.js"></script>
   <script src="js/player.js"></script>
   <script src="js/mobs.js"></script>
+  <script src="js/endmobs.js"></script>
   <script src="js/trading.js"></script>
   <script src="js/xp.js"></script>
   <script src="js/fishing.js"></script>

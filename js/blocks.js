@@ -30,6 +30,12 @@ const B = {
   CRIMSON_STEM: 145, WARPED_STEM: 146, WART_BLOCK: 147, WARPED_WART: 148, SHROOMLIGHT: 149,
   CRIMSON_ROOTS: 150, WARPED_ROOTS: 151, CRIMSON_FUNGUS: 152, WARPED_FUNGUS: 153,
   CRIMSON_PLANKS: 154, WARPED_PLANKS: 155, BLAZE_SPAWNER: 156,
+  // the End and strongholds
+  END_STONE: 157, END_FRAME: 158,                              // X더 포탈 틀 + facing 0..3 (towards the portal) + eye * 4
+  END_PORTAL: 166, END_GATEWAY: 167, DRAGON_EGG: 168,
+  MOSSY_STONE_BRICKS: 169, CRACKED_STONE_BRICKS: 170, IRON_BARS: 171,
+  STONE_BRICK_STAIRS: 172,                                     // + facing 0..3
+  SILVERFISH_SPAWNER: 176, COBWEB: 177, CHORUS_PLANT: 178, CHORUS_FLOWER: 179,
 };
 const SPAWNER_MOBS = ['zombie', 'skeleton', 'spider'];
 // facing: 0 = -Z (north), 1 = +X (east), 2 = +Z (south), 3 = -X (west)
@@ -67,6 +73,7 @@ const I = {
   BED: 381,
   NETHER_BRICK: 382, QUARTZ: 383, GLOWSTONE_DUST: 384, GOLD_NUGGET: 385, BLAZE_ROD: 386, BLAZE_POWDER: 387,
   GHAST_TEAR: 388, MAGMA_CREAM: 389, NETHER_WART: 390, FIRE_CHARGE: 391,
+  ENDER_PEARL: 392, ENDER_EYE: 393, END_CRYSTAL: 394, CHORUS_FRUIT: 395, DRAGON_BREATH: 396,
 };
 
 // armour: points per piece and durability multiplier follow the original game
@@ -94,12 +101,14 @@ const EGG_TYPES = [
   ['ghast', 'X스트', [249, 249, 249], [188, 188, 188]], ['zombified_piglin', '좀비 X글린', [234, 147, 147], [76, 112, 48]],
   ['piglin', 'X글린', [153, 93, 68], [249, 243, 164]], ['blaze', 'X레이즈', [246, 178, 6], [255, 252, 0]],
   ['magma_cube', 'X그마 큐브', [52, 0, 0], [252, 252, 0]], ['wither_skeleton', 'X더 스켈레톤', [20, 20, 20], [71, 77, 77]],
+  ['enderman', 'X더맨', [22, 22, 22], [0, 0, 0]], ['silverfish', '좀벌레', [110, 110, 110], [48, 48, 48]],
 ];
 
 const R_NONE = 0, R_CUBE = 1, R_CROSS = 2, R_TORCH = 3, R_FLUID = 4;
 const R_CROP = 5, R_FENCE = 6, R_STAIRS = 7, R_DOOR = 8, R_SLAB = 9, R_WTORCH = 10;
 const R_BOX = 11, R_BED = 12;   // a box smaller than the cell (chest, enchanting table) / a bed half
-const R_PORTAL = 13, R_FIRE = 14; // a nether portal's glowing pane / flames
+const R_PORTAL = 13, R_FIRE = 14; // a portal's glowing pane (axis 0, 1: upright; 2: a flat X더 포탈; 3: a whole gateway cube) / flames
+const R_PANE = 15, R_CHORUS = 16;   // iron bars (a thin pane joining its neighbours) / a chorus plant (a stem joining in all six directions)
 
 const BLOCKS = [];
 const ITEMS = {};
@@ -135,7 +144,7 @@ function shapeBoxes(id) {
     case R_SLAB: return [[0, 0, 0, 1, 0.5, 1]];
     case R_STAIRS: return [[0, 0, 0, 1, 0.5, 1], rotBox([0, 0.5, 0, 1, 1, 0.5], f)];
     case R_DOOR: return [rotBox([0, 0, 0, 1, 1, 3 / 16], d.door.open ? (f + 1) & 3 : f)];
-    case R_BOX: return [d.box];
+    case R_BOX: return d.boxes || [d.box];
     case R_BED: return [[0, 0, 0, 1, 9 / 16, 1]];
   }
   return null;
@@ -844,6 +853,115 @@ PAINT.fungus = (t, rng, cap, dot) => {
   t.set(6, 6, dot); t.set(9, 7, dot); t.set(5, 8, dot);
 };
 
+// ----- the End and strongholds -----
+const ENDSTONE = [219, 222, 160];
+PAINT.endStone = (t, rng) => {
+  const a = smooth16(rng, 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, vary(ENDSTONE, 1 + a[y * 16 + x] * 0.06 + (rng() * 2 - 1) * 0.045));
+  // pits with a shadow on their upper edge
+  for (let k = 0; k < 9; k++) {
+    const x = rng() * 15 | 0, y = 1 + (rng() * 14 | 0);
+    t.set(x, y, [176, 176, 120]); if (rng() < 0.6) t.set(x + 1, y, [190, 192, 134]);
+    t.set(x, y - 1, [232, 236, 184]);
+  }
+};
+// an X더 포탈 틀 seen from above: teal blocks round a socket, empty or holding an eye
+PAINT.endFrameTop = (t, rng, eye) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x === 0 || y === 0 || x === 15 || y === 15;
+    const tile = ((x >> 2) + (y >> 2)) % 2;
+    t.set(x, y, edge ? vary([40, 84, 72], 0.9 + rng() * 0.15) : vary(tile ? [70, 128, 110] : [58, 112, 96], 0.94 + rng() * 0.12));
+  }
+  for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) {
+    const d = Math.hypot(x - 7.5, y - 7.5);
+    if (d > 4) continue;
+    if (!eye) { t.set(x, y, d > 3 ? [30, 62, 54] : [14, 32, 28]); continue; }
+    t.set(x, y, d > 3 ? [26, 92, 58] : d > 1.7 ? vary([62, 168, 96], 0.9 + rng() * 0.2) : [12, 22, 16]);
+  }
+  if (eye) { t.set(6, 6, [200, 255, 210]); t.set(7, 6, [150, 230, 170]); }
+};
+// rows 0..2 (cols 4..11) are the sides of the eye sitting on top; the frame itself shows rows 3..15:
+// a teal rim over end stone
+PAINT.endFrameSide = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (y < 3) { t.set(x, y, x >= 4 && x < 12 ? vary(y === 0 ? [70, 170, 100] : [30, 100, 62], 0.9 + rng() * 0.2) : [0, 0, 0], x >= 4 && x < 12 ? 255 : 0); continue; }
+    if (y < 7) t.set(x, y, vary(y === 3 ? [86, 148, 128] : [58, 112, 96], 0.9 + rng() * 0.15));
+    else t.set(x, y, vary(ENDSTONE, (y === 7 ? 0.82 : 1) * (0.94 + rng() * 0.1)));
+  }
+  for (const x of [3, 12]) for (let y = 3; y < 7; y++) t.set(x, y, [36, 74, 64]);
+};
+// the X더 포탈: a black void with drifting specks of colour, in three layers moving at different speeds
+PAINT.endPortal = (t, rng, phase) => {
+  const cols = [[52, 190, 170], [70, 210, 100], [150, 96, 230], [210, 240, 255]];
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [6 + (hash3i(7, x, y, 0) % 6), 9, 16 + (hash3i(8, x, y, 0) % 8)]);
+  for (let layer = 0; layer < 3; layer++) {
+    const sx = Math.floor(phase * 16 * (layer + 1)), sy = Math.floor(phase * 16 * (3 - layer) * 0.5);
+    for (let k = 0; k < 7; k++) {
+      const h = hash3i(40 + layer, k, 0, 0);
+      const x = (h % 16 + sx) & 15, y = ((h >>> 8) % 16 + sy) & 15;
+      t.set(x, y, cols[(h >>> 16) % 4]);
+    }
+  }
+};
+PAINT.dragonEgg = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const r = rng();
+    t.set(x, y, r < 0.06 ? [120, 50, 160] : r < 0.16 ? [62, 22, 82] : vary([14, 8, 18], 0.8 + rng() * 0.5));
+  }
+};
+// stone bricks overgrown with moss / split by cracks
+PAINT.mossyStoneBricks = (t, rng) => {
+  PAINT.stoneBricks(t, rng);
+  const n = smooth16(rng, 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (n[y * 16 + x] < 0.1 && rng() > 0.1) continue;
+    t.set(x, y, mix3(t.get(x, y), [76 + rng() * 26, 116 + rng() * 30, 52], 0.7));
+  }
+};
+PAINT.crackedStoneBricks = (t, rng) => {
+  PAINT.stoneBricks(t, rng);
+  for (let k = 0; k < 4; k++) {
+    let x = rng() * 16 | 0, y = rng() * 16 | 0;
+    for (let j = 0; j < 7; j++) {
+      t.set(x, y, [70, 70, 70]);
+      x = (x + (rng() < 0.5 ? 1 : 0)) & 15; y = (y + (rng() < 0.7 ? 1 : 0)) & 15;
+    }
+  }
+};
+// iron bars: four rods you can see between
+PAINT.ironBars = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const m = x % 4;
+    if (m === 1) t.set(x, y, [196, 196, 200]); else if (m === 2) t.set(x, y, [120, 120, 126]); else t.set(x, y, [0, 0, 0], 0);
+  }
+  for (const y of [0, 15]) for (let x = 0; x < 16; x++) t.set(x, y, [150, 150, 156]);
+};
+PAINT.cobweb = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  const c = [232, 232, 236];
+  for (let k = 0; k < 16; k++) { t.set(k, k, c); t.set(15 - k, k, c); t.set(7, k, c); t.set(k, 8, c); }
+  for (const r of [3, 6]) for (let a = 0; a < 24; a++) {
+    const ang = a / 24 * Math.PI * 2;
+    if (rng() < 0.85) t.set(Math.round(7.5 + Math.cos(ang) * r), Math.round(7.5 + Math.sin(ang) * r), vary(c, 0.85));
+  }
+};
+PAINT.chorusPlant = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let c = vary([104, 72, 110], 0.9 + rng() * 0.2);
+    if ((x + y * 3) % 7 === 0) c = vary([70, 46, 78], 1);
+    else if (rng() < 0.08) c = [168, 128, 170];
+    t.set(x, y, c);
+  }
+};
+PAINT.chorusFlower = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x === 0 || y === 0 || x === 15 || y === 15;
+    const petal = Math.abs(x - 7.5) < 2.5 || Math.abs(y - 7.5) < 2.5;
+    t.set(x, y, edge ? [110, 76, 118] : petal ? vary([196, 156, 200], 0.92 + rng() * 0.12) : vary([150, 106, 156], 0.92 + rng() * 0.12));
+  }
+  for (let y = 6; y < 10; y++) for (let x = 6; x < 10; x++) t.set(x, y, [232, 214, 236]);
+};
+
 function addTile(name, painter, animated) {
   const idx = Tex.count++;
   Tex.names[name] = idx;
@@ -961,6 +1079,19 @@ function buildAtlas() {
   addTile('warped_fungus', (t, r) => PAINT.fungus(t, r, [24, 140, 122], [244, 124, 40]));
   addTile('crimson_planks', (t, r) => PAINT.planks(t, r, [112, 52, 78]));
   addTile('warped_planks', (t, r) => PAINT.planks(t, r, [44, 108, 100]));
+  // the End and strongholds
+  addTile('end_stone', PAINT.endStone);
+  addTile('end_frame_top', (t, r) => PAINT.endFrameTop(t, r, false));
+  addTile('end_frame_top_eye', (t, r) => PAINT.endFrameTop(t, r, true));
+  addTile('end_frame_side', PAINT.endFrameSide);
+  addTile('end_portal', PAINT.endPortal, true);
+  addTile('dragon_egg', PAINT.dragonEgg);
+  addTile('mossy_stone_bricks', PAINT.mossyStoneBricks);
+  addTile('cracked_stone_bricks', PAINT.crackedStoneBricks);
+  addTile('iron_bars', PAINT.ironBars);
+  addTile('cobweb', PAINT.cobweb);
+  addTile('chorus_plant', PAINT.chorusPlant);
+  addTile('chorus_flower', PAINT.chorusFlower);
 
   const c = document.createElement('canvas');
   c.width = c.height = ATLAS_PX;
@@ -1172,6 +1303,43 @@ function initRegistry() {
   defBlock(B.BLAZE_SPAWNER, '몬스터 스포너 (X레이즈)', {
     tiles: 'spawner', opaque: false, cutout: true, hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, mat: 'metal', drop: null, spawner: 'blaze', tick: true, blast: 5, xp: [15, 43],
   });
+  // ----- the End and strongholds -----
+  defBlock(B.END_STONE, 'X드 돌', Object.assign({ tiles: 'end_stone', hardness: 3, blast: 9 }, pick1));
+  for (let k = 0; k < 8; k++) {
+    // X더 포탈 틀: unbreakable in survival; facing: the side its portal lies on; an X더의 눈 sits in it or not
+    const eye = k >> 2;
+    defBlock(B.END_FRAME + k, 'X더 포탈 틀', {
+      tiles: { top: eye ? 'end_frame_top_eye' : 'end_frame_top', bottom: 'end_stone', side: 'end_frame_side' }, render: R_BOX, opaque: false,
+      box: [0, 0, 0, 1, 13 / 16, 1], boxes: eye ? [[0, 0, 0, 1, 13 / 16, 1], [4 / 16, 13 / 16, 4 / 16, 12 / 16, 1, 12 / 16]] : null,
+      hardness: -1, light: eye ? 1 : 0, colH: 13, blast: 3600000, drop: null, pick: B.END_FRAME, hidden: k > 0, frame: { facing: k & 3, eye }, facing: k & 3,
+    });
+  }
+  // the X더 포탈: a flat sheet of starry dark (axis 2); a gateway: a whole cube of it (axis 3). Stepping in takes you away.
+  defBlock(B.END_PORTAL, 'X더 포탈', {
+    tiles: 'end_portal', render: R_PORTAL, solid: false, opaque: false, hardness: -1, light: 15, mat: 'glass', drop: null, hidden: true, axis: 2, endPortal: true, blast: 3600000, tick: true,
+  });
+  defBlock(B.END_GATEWAY, 'X드 관문', {
+    tiles: 'end_portal', render: R_PORTAL, solid: false, opaque: false, hardness: -1, light: 15, mat: 'glass', drop: null, hidden: true, axis: 3, gateway: true, blast: 3600000, tick: true,
+  });
+  defBlock(B.DRAGON_EGG, '드래곤 알', {
+    tiles: 'dragon_egg', render: R_BOX, opaque: false, hardness: 3, light: 1, mat: 'stone', falls: true, blast: 9, egg: true,
+    box: [1 / 16, 0, 1 / 16, 15 / 16, 1, 15 / 16], sel: [1 / 16, 0, 1 / 16, 15 / 16, 1, 15 / 16],
+    boxes: [[3, 0, 3, 13, 1, 13], [2, 1, 2, 14, 3, 14], [1, 3, 1, 15, 8, 15], [2, 8, 2, 14, 11, 14], [3, 11, 3, 13, 13, 13], [4, 13, 4, 12, 15, 12], [6, 15, 6, 10, 16, 10]].map(b => b.map(v => v / 16)),
+  });
+  defBlock(B.MOSSY_STONE_BRICKS, '이끼 낀 석재 벽돌', Object.assign({ tiles: 'mossy_stone_bricks', hardness: 1.5, blast: 6 }, pick1));
+  defBlock(B.CRACKED_STONE_BRICKS, '금 간 석재 벽돌', Object.assign({ tiles: 'cracked_stone_bricks', hardness: 1.5, blast: 6 }, pick1));
+  defBlock(B.IRON_BARS, '철창', Object.assign({ tiles: 'iron_bars', render: R_PANE, opaque: false, cutout: true, hardness: 5, mat: 'metal', blast: 6 }, pick1));
+  for (let f = 0; f < 4; f++) {
+    defBlock(B.STONE_BRICK_STAIRS + f, '석재 벽돌 계단', Object.assign({ tiles: 'stone_bricks', render: R_STAIRS, opaque: false, hardness: 1.5, facing: f, drop: B.STONE_BRICK_STAIRS, pick: B.STONE_BRICK_STAIRS, hidden: f > 0, blast: 6 }, pick1));
+  }
+  defBlock(B.SILVERFISH_SPAWNER, '몬스터 스포너 (좀벌레)', {
+    tiles: 'spawner', opaque: false, cutout: true, hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, mat: 'metal', drop: null, spawner: 'silverfish', tick: true, blast: 5, xp: [15, 43],
+  });
+  // a cobweb holds whoever walks into it; a sword or shears cut it quickly (shears keep it, a sword leaves string)
+  defBlock(B.COBWEB, '거미줄', { tiles: 'cobweb', render: R_CROSS, solid: false, opaque: false, cutout: true, hardness: 4, mat: 'cloth', drop: null, web: true, fluidBreaks: true, blast: 4 });
+  // chorus plants grow on end stone in the outer End; a broken stem takes everything it held up with it
+  defBlock(B.CHORUS_PLANT, '후렴초', { tiles: 'chorus_plant', render: R_CHORUS, opaque: false, hardness: 0.4, tool: 'axe', mat: 'wood', drop: null, chorus: true, blast: 0.4, sel: [3 / 16, 0, 3 / 16, 13 / 16, 1, 13 / 16] });
+  defBlock(B.CHORUS_FLOWER, '후렴화', { tiles: 'chorus_flower', opaque: false, cutout: true, hardness: 0.4, tool: 'axe', mat: 'wood', chorus: true, blast: 0.4 });
   // what fire burns (TNT it lights instead)
   for (const id of [B.PLANKS, B.LOG, B.LEAVES, B.BOOKSHELF, B.FENCE, B.CRAFTING_TABLE, B.TALL_GRASS, B.FLOWER_RED, B.FLOWER_YELLOW, B.TNT, ...WOOL_COLORS.map(w => w.id)]) B_FLAM[id] = 1;
   for (let f = 0; f < 4; f++) B_FLAM[B.OAK_STAIRS + f] = 1;
@@ -1199,7 +1367,7 @@ function initRegistry() {
     B_EMIT[id] = d.light;
     B_CULLSELF[id] = d.cullSelf ? 1 : 0;
     B_TRANS[id] = d.trans ? 1 : 0;
-    B_TARGET[id] = d.fluid || d.portal ? 0 : 1;
+    B_TARGET[id] = d.fluid || d.portal || d.endPortal || d.gateway ? 0 : 1;
     B_COLH[id] = d.colH || 16;
     B_DOOR[id] = d.door ? 1 : 0;
     if (d.liq) { B_LIQ[id] = d.liq.kind; B_FAMT[id] = d.liq.amount; }
@@ -1210,11 +1378,12 @@ function initRegistry() {
     if (tl.front && d.facing !== undefined) { B_FACES[id][4] = side; B_FACES[id][[5, 0, 4, 1][d.facing]] = front; }
     ITEMS[id] = { id, name: d.name, stack: 64, isBlock: true, hidden: !!d.hidden };
     const f = d.facing || 0;
-    B_BOX[id] = d.render === R_CROSS ? [0.15, 0, 0.15, 0.85, 0.8, 0.85]
+    B_BOX[id] = d.sel ? d.sel : d.render === R_CROSS ? [0.15, 0, 0.15, 0.85, 0.8, 0.85]
       : d.render === R_TORCH ? [0.38, 0, 0.38, 0.62, 0.72, 0.62]
         : d.render === R_WTORCH ? rotBox([0.34, 0.2, 0, 0.66, 0.85, 0.42], f)
           : d.render === R_CROP ? [0, 0, 0, 1, [0.25, 0.45, 0.7, 0.95][d.crop.stage], 1]
             : d.render === R_FENCE ? [0.375, 0, 0.375, 0.625, 1, 0.625]
+            : d.render === R_PANE ? [0.4, 0, 0.4, 0.6, 1, 0.6]
               : d.render === R_SLAB ? [0, 0, 0, 1, 0.5, 1]
                 // fire is aimed at by its bottom edge (punching it there puts it out, like the original)
                 : d.render === R_FIRE ? [0, 0, 0, 1, 1 / 16, 1]
@@ -1313,6 +1482,12 @@ function initRegistry() {
   defItem(I.MAGMA_CREAM, 'X그마 크림', { icon: 'ball', pal: { a: [46, 12, 8], b: [120, 40, 12], c: [238, 138, 30], d: [255, 222, 84] } });
   defItem(I.NETHER_WART, 'X더 사마귀', { icon: 'wart', plant: B.NETHER_WART0 });
   defItem(I.FIRE_CHARGE, '화염구', { icon: 'ball', pal: { a: [22, 14, 10], b: [62, 40, 28], c: [196, 82, 18], d: [255, 196, 64] } });
+  // the End
+  defItem(I.ENDER_PEARL, 'X더 진주', { icon: 'ball', pal: { a: [8, 34, 30], b: [20, 84, 74], c: [46, 140, 122], d: [150, 232, 212] }, stack: 16, throwable: true });
+  defItem(I.ENDER_EYE, 'X더의 눈', { icon: 'endereye' });
+  defItem(I.END_CRYSTAL, 'X드 수정', { icon: 'crystal' });
+  defItem(I.CHORUS_FRUIT, '후렴과', { icon: 'wart', pal: { a: [58, 30, 66], b: [140, 96, 150], c: [206, 170, 214] }, food: { hunger: 4, sat: 2.4, always: true, chorus: true } });
+  defItem(I.DRAGON_BREATH, '드래곤의 숨결', { icon: 'ball', pal: { a: [60, 10, 70], b: [150, 40, 170], c: [220, 110, 230], d: [255, 210, 255] }, hidden: true });
   buildIcons();
   initRecipes();
   initSmelting();
@@ -1379,6 +1554,8 @@ const ICON_TEMPLATES = {
   nugget: ['................', '................', '................', '................', '................', '......aaa.......', '.....abbca......', '....abbbcca.....', '....abbbbba.....', '.....abbba......', '......aaa.......', '................', '................', '................', '................', '................'],
   tear: ['................', '.......a........', '.......a........', '......aba.......', '......aba.......', '.....abbba......', '.....abcba......', '....abbcbba.....', '....abbbbba.....', '....abbbbba.....', '.....abbba......', '......aaa.......', '................', '................', '................', '................'],
   ball: ['................', '................', '................', '.....aaaaa......', '....abbbbba.....', '...abccccdba....', '...abcddcdba....', '...abcdddcba....', '...abccdccba....', '...abbcccbba....', '....abbbbba.....', '.....aaaaa......', '................', '................', '................', '................'],
+  endereye: ['................', '................', '.....aaaaaa.....', '....abbbbbba....', '...abbccccbba...', '..abbcdddddcba..', '..abcddeeeddcba.', '..abcdeffeddcba.', '..abcdeffeddcba.', '..abcddeeeddcba.', '..abbcdddddcba..', '...abbccccbba...', '....abbbbbba....', '.....aaaaaa.....', '................', '................'],
+  crystal: ['................', '.....wwwwww.....', '....w......w....', '...w..pppp..w...', '..w..pPPPPp..w..', '..w.pPPhhPPp.w..', '..w.pPhhhhPp.w..', '..w.pPhhhhPp.w..', '..w.pPPhhPPp.w..', '..w..pPPPPp..w..', '...w..pppp..w...', '....w......w....', '.....wwwwww.....', '.....kkkkkk.....', '....kKKKKKKk....', '................'],
   wart: ['................', '................', '.........aa.....', '....aa..abba....', '...abba.abbba...', '...abcba.abba...', '....abbaabcba...', '.....aabbbba....', '....abbbcbba....', '...abbcbbbba....', '...abbbbbba.....', '....abbbba......', '.....aaaa.......', '................', '................', '................'],
 };
 const FISH_PAL = {
@@ -1424,7 +1601,7 @@ function blockIconCanvas(id) {
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   const r = B_RENDER[id], f = B_FACES[id];
-  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE) {
     ctx.drawImage(tileCanvas(f[0], 1), 0, 0, 16, 16, 4, 4, 40, 40);
     return c;
   }
@@ -1462,7 +1639,9 @@ function itemIconCanvas(def) {
     case 'dust': case 'ball': return drawTemplate(ICON_TEMPLATES[def.icon], def.pal);
     case 'nugget': return drawTemplate(ICON_TEMPLATES.nugget, { a: [150, 104, 20], b: [250, 212, 64], c: [255, 250, 190] });
     case 'tear': return drawTemplate(ICON_TEMPLATES.tear, { a: [120, 150, 160], b: [214, 240, 246], c: [255, 255, 255] });
-    case 'wart': return drawTemplate(ICON_TEMPLATES.wart, { a: [70, 10, 14], b: [168, 34, 36], c: [224, 90, 80] });
+    case 'wart': return drawTemplate(ICON_TEMPLATES.wart, def.pal || { a: [70, 10, 14], b: [168, 34, 36], c: [224, 90, 80] });
+    case 'endereye': return drawTemplate(ICON_TEMPLATES.endereye, { a: [10, 40, 30], b: [30, 110, 80], c: [60, 170, 110], d: [110, 210, 130], e: [20, 40, 24], f: [4, 8, 6] });
+    case 'crystal': return drawTemplate(ICON_TEMPLATES.crystal, { w: [220, 210, 240], p: [190, 70, 160], P: [236, 120, 210], h: [255, 210, 250], k: [40, 40, 44], K: [86, 86, 92] });
     case 'pickaxe': case 'axe': case 'shovel':
       return drawTemplate(ICON_TEMPLATES[def.icon], { h: handle, M: vary(col, 0.62), L: vary(col, 1.08), m: col });
     case 'coal': return drawTemplate(ICON_TEMPLATES.coal, { a: [26, 26, 28], b: [52, 52, 56], c: [92, 92, 98] });

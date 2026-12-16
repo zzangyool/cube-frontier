@@ -141,6 +141,11 @@ table.keys td:first-child { color: #ffe070; font-weight: 800; width: 40%; white-
   background: rgba(0, 0, 0, 0.45); padding: 6px 8px; white-space: pre; text-shadow: 1px 1px 0 #000;
 }
 #mode-badge { position: absolute; right: 10px; top: 8px; font-size: 13px; font-weight: 800; color: #ffe070; text-shadow: 2px 2px 0 #000; }
+/* boss bar (the X더 드래곤) */
+#boss-bar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); width: min(420px, 70vw); text-align: center; }
+#boss-name { font-size: 15px; font-weight: 800; color: #fff; text-shadow: 2px 2px 0 #000; margin-bottom: 3px; }
+.boss-track { height: 8px; background: #2a0f36; box-shadow: 0 0 0 2px #000; }
+#boss-fill { height: 100%; width: 100%; background: linear-gradient(#e78cff, #b23fd8 60%, #7d1fa3); transition: width 0.2s; }
 #toast {
   position: absolute; left: 50%; top: 18%; transform: translateX(-50%); font-weight: 800; font-size: 17px;
   text-shadow: 2px 2px 0 #000; opacity: 0; transition: opacity 0.3s; background: rgba(0, 0, 0, 0.4); padding: 6px 14px;
