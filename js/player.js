@@ -160,6 +160,7 @@ class Player {
       if (b > 0 && BLOCKS[b].gateway) gateway = true;
     }
     this.inPortal = portal; this.inFire = fire; this.inEndPortal = endPortal; this.inGateway = gateway; this.inWeb = web;
+    this.onCactus = w.touchesCactus(p.x, p.y, p.z, h2, P_H);
     this.under = w.getBlock(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
   }
 
@@ -252,6 +253,9 @@ class Player {
     if (this.flying || this.inWater || creative) this.fallPeak = null;
     else if (!this.onGround) { if (this.fallPeak === null || this.pos.y > this.fallPeak) this.fallPeak = this.pos.y; }
     if (this.onGround && !wasGround) {
+      // landing in water (even a single block of it) breaks the fall: a fast fall can reach the bottom of a shallow
+      // pool in the same step it enters the water
+      if (isWater(g.world.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.05), Math.floor(this.pos.z)))) this.fallPeak = null;
       if (this.fallPeak !== null) {
         const d = this.fallPeak - this.pos.y;
         if (d > 3.4) this.damage(Math.floor(d - 3), '높은 곳에서 떨어졌습니다', null, 0, FALL);
@@ -330,6 +334,10 @@ class Player {
       T.magma = (T.magma || 0) + dt;
       if (T.magma >= 1) { T.magma = 0; this.damage(1, 'X그마 블록 위에서 화상을 입었습니다', null, 0, { type: 'fire' }); }
     } else T.magma = 0;
+    if (this.onCactus) {
+      T.cactus = (T.cactus || 0) + dt;
+      if (T.cactus >= 0.5) { T.cactus = 0; this.damage(1, '선인장에 찔려 죽었습니다'); }
+    } else T.cactus = 0.5;
     // burning: lava sets players on fire like the original; water and rain put it out
     if (this.fire > 0) {
       this.fire -= dt;

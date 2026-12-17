@@ -364,7 +364,7 @@ class UI {
       const link = roomLink(net.code);
       $('lan-info').innerHTML = `<div class="lan-world">멀티플레이 열림</div>
         <div>친구가 이 게임 페이지에서 <b>멀티플레이 참가</b>를 누르고 아래 방 코드를 입력하면 됩니다.</div>
-        <div class="room-code">${escapeHtml(net.code)}</div>
+        <div class="room-code">${escapeHtml(formatRoomCode(net.code))}</div>
         ${link ? `<div>또는 이 초대 링크를 보내세요:</div><div class="lan-urls"><code id="room-link">${escapeHtml(link)}</code></div>
         <div class="row-btns"><button class="btn" id="copy-room">초대 링크 복사</button></div>` : '<div class="lan-meta">게임을 파일로 열어서 초대 링크는 없습니다. 친구도 같은 게임 파일을 열고 코드를 입력하면 됩니다.</div>'}
         ${meta}
@@ -394,7 +394,7 @@ class UI {
     $('lan-msg').textContent = '멀티플레이를 여는 중...';
     try {
       await g.openLan(this.lanMode, name);
-      this.chatLine(g.net.kind === 'room' ? `멀티플레이를 열었습니다. 방 코드: ${g.net.code}` : 'LAN에 공개했습니다. 친구가 접속하면 여기에 표시됩니다.', 'sys');
+      this.chatLine(g.net.kind === 'room' ? `멀티플레이를 열었습니다. 방 코드: ${formatRoomCode(g.net.code)}` : 'LAN에 공개했습니다. 친구가 접속하면 여기에 표시됩니다.', 'sys');
       this.openLanScreen();
     } catch (e) {
       $('lan-msg').textContent = e.message;
@@ -408,7 +408,7 @@ class UI {
     document.querySelector('#screen-pause [data-action="save"]').classList.toggle('hidden', client);
     document.querySelector('#screen-pause [data-action="quit"]').textContent = client ? '나가기 (타이틀로)' : '저장하고 타이틀로';
     const names = net ? (net.isHost ? [net.name, ...[...net.remotes.values()].map(r => r.name)] : net.playerNames()) : [];
-    const where = net ? (net.kind === 'room' ? (net.isHost ? `방 코드 ${net.code}` : '멀티플레이') : (net.isHost ? 'LAN 공개 중' : 'LAN 게임')) : '';
+    const where = net ? (net.kind === 'room' ? (net.isHost ? `방 코드 ${formatRoomCode(net.code)}` : '멀티플레이') : (net.isHost ? 'LAN 공개 중' : 'LAN 게임')) : '';
     $('pause-lan').textContent = net ? `${where} · ${names.length}명: ${names.join(', ')}` : '';
   }
 
@@ -765,6 +765,10 @@ class UI {
       if (id === I.ENCHANTED_BOOK) extra = '제작 칸에 아이템과 함께 놓으면 마법이 옮겨짐';
       if (id === I.BONE) extra = '늑대에게 우클릭: 길들이기 · 제작: 뼛가루';
       if (id === B.SUGAR_CANE) extra = '물가의 모래·흙·잔디에 심기 · 종이 재료';
+      if (id === B.CACTUS) extra = '모래 위에 심기 (옆에 블록이 없어야 함) · 닿으면 따끔';
+      if (id === B.DEAD_BUSH) extra = '모래 위에 심기 · 부수면 막대기가 나오기도 함';
+      if (id === B.RAIL) extra = '바라보는 방향으로 놓입니다 · 폐광에서 발견';
+      if (id === B.SANDSTONE_STAIRS) extra = '바라보는 방향으로 올라가게 놓입니다';
       if (id === I.LAPIS) extra = '마법 부여에 사용';
       if (id === I.EMERALD) extra = '주민과 거래할 때 쓰는 화폐';
       if (id === B.OAK_STAIRS || id === B.COBBLE_STAIRS || id === B.NETHER_STAIRS) extra = '바라보는 방향으로 올라가게 놓입니다';

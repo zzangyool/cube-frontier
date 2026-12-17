@@ -214,6 +214,11 @@ function initRecipes() {
   shaped(B.IRON_BARS, 16, ['III', 'III'], { I: I.IRON_INGOT });
   shaped(B.STONE_BRICK_STAIRS, 4, ['#..', '##.', '###'], { '#': [B.STONE_BRICKS, B.MOSSY_STONE_BRICKS, B.CRACKED_STONE_BRICKS] });
   shapeless(B.MOSSY_STONE_BRICKS, 1, [B.STONE_BRICKS, B.MOSSY_COBBLE]);
+  // deserts and mines
+  shaped(B.CUT_SANDSTONE, 4, ['##', '##'], { '#': B.SANDSTONE });
+  shaped(B.CHISELED_SANDSTONE, 1, ['#', '#'], { '#': [B.SANDSTONE, B.CUT_SANDSTONE] });
+  shaped(B.SANDSTONE_STAIRS, 4, ['#..', '##.', '###'], { '#': [B.SANDSTONE, B.CUT_SANDSTONE, B.CHISELED_SANDSTONE] });
+  shaped(B.RAIL, 16, ['I.I', 'ISI', 'I.I'], { I: I.IRON_INGOT, S: I.STICK });
 }
 
 const keyIds = v => (Array.isArray(v) ? v : [v]);

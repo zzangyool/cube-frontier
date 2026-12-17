@@ -9,7 +9,7 @@
 //  - room code (any web page, even a static one): browsers talk directly over WebRTC. The free PeerJS
 //    cloud server only introduces them; the host's game does the relay's routing itself.
 
-const NET_VERSION = 6;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End
+const NET_VERSION = 7;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves
 const NET_MODES = { s: 'survival', c: 'creative', x: 'spectator' };
 const netMode = m => (m === 'creative' ? 'c' : m === 'spectator' ? 'x' : 's');
 const SNAP_HZ = 15, STATE_HZ = 20;
@@ -380,7 +380,7 @@ class WsLink {
 
 // ---- room codes over WebRTC (PeerJS) ----
 const ROOM_PREFIX = 'cube-frontier-v1-';
-const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // no O/0, I/1 to mix up
+const ROOM_CHARS = '0123456789';                         // digits only: easy to read out and to type on any keyboard
 const ROOM_LEN = 6;
 const PEER_OPTS = { debug: 0 };                           // PeerJS cloud server + its STUN/TURN servers
 const FRAME_CHARS = 16000;                                // a data channel message stays well under 64 KB
@@ -396,8 +396,14 @@ function newRoomCode() {
   return s;
 }
 
+// what was typed or pasted (spaces, dashes and all) -> just the code's digits
 function cleanRoomCode(s) {
-  return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, ROOM_LEN);
+  return String(s || '').replace(/\D/g, '').slice(0, ROOM_LEN);
+}
+
+// shown in two halves, "482 917", so it reads like two short numbers
+function formatRoomCode(code) {
+  return code.length > 3 ? code.slice(0, 3) + ' ' + code.slice(3) : code;
 }
 
 // the invite link for a room: this page with ?room=CODE (only meaningful on a web address)
@@ -795,7 +801,7 @@ class NetHost extends NetConn {
     this.remotes.set(id, rp);
     const wd = g.worldData;
     this.send({
-      t: 'welcome', to: id, id, v: NET_VERSION, world: wd.name, seed: wd.seed, seedText: wd.seedText, mode: rp.mode,
+      t: 'welcome', to: id, id, v: NET_VERSION, world: wd.name, seed: wd.seed, seedText: wd.seedText, gen: wd.gen || 1, mode: rp.mode,
       diff: g.difficulty, time: g.time, mods: g.world.serializeMods(), saved, spawn: { x: Math.floor(sp.x), z: Math.floor(sp.z) }, host: this.name,
     });
     this.system(`${name}님이 게임에 참가했습니다`);

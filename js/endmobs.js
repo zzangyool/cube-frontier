@@ -131,7 +131,7 @@ Object.assign(Mob.prototype, {
     const g = this.game, mgr = this.mgr, def = this.def, w = g.world;
     this.wetT = (this.wetT || 0) - dt;
     if (this.wetT <= 0) {
-      const wet = this.inWater || (hasWeather(this.pos.x) && g.weather.rain > 0.3 && (w.getLight(Math.floor(this.pos.x), Math.floor(this.eyeY), Math.floor(this.pos.z)) >> 4) >= 15);
+      const wet = this.inWater || (hasWeather(this.pos.x) && g.weather.rain > 0.3 && !w.isDry(Math.floor(this.pos.x), Math.floor(this.pos.z)) && (w.getLight(Math.floor(this.pos.x), Math.floor(this.eyeY), Math.floor(this.pos.z)) >> 4) >= 15);
       if (wet) {
         this.wetT = 0.5;
         this.hurt(1, null, 0, false);

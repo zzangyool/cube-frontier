@@ -25,6 +25,16 @@ const VILLAGER_JOBS = [
   { name: '대장장이', rgb: [64, 64, 70] }, { name: '도살업자', rgb: [226, 220, 204] },
 ];
 const CROP_BASES = [B.WHEAT0, B.WHEAT0, B.CARROTS0, B.POTATOES0];
+// a desert village (gen 2) is the same village built of sandstone: paved roads, cut sandstone walls, carved corners
+function desertBlock(id) {
+  if (id === B.COBBLE) return B.SANDSTONE;
+  if (id === B.PLANKS || id === B.GRAVEL) return B.CUT_SANDSTONE;
+  if (id === B.LOG) return B.CHISELED_SANDSTONE;
+  if (id === B.GRASS) return B.SAND;
+  if (id >= B.OAK_STAIRS && id < B.OAK_STAIRS + 4) return B.SANDSTONE_STAIRS + id - B.OAK_STAIRS;
+  if (id >= B.COBBLE_STAIRS && id < B.COBBLE_STAIRS + 4) return B.SANDSTONE_STAIRS + id - B.COBBLE_STAIRS;
+  return id;
+}
 
 class VillageGen {
   constructor(world) {
@@ -105,19 +115,20 @@ class VillageGen {
     for (let t = 0; t < 12; t++) {
       const x = rx * VREGION + 64 + Math.floor(rng() * (VREGION - 128));
       const z = rz * VREGION + 64 + Math.floor(rng() * (VREGION - 128));
-      if (this.goodCenter(x, z)) return this.layout(x, z, mulberry32(hash3i(seed, x, 31, z)));
+      // (flat desert suits a village too well: only some of the spots found there are taken)
+      if (this.goodCenter(x, z) && (this.world.columnInfo(x, z).desert <= 0.5 || hash3i(seed, x, 991, z) % 100 < 30)) return this.layout(x, z, mulberry32(hash3i(seed, x, 31, z)));
     }
     return null;
   }
 
-  // dry, gently rolling plains all around
+  // dry, gently rolling plains (or desert) all around
   goodCenter(x, z) {
-    const w = this.world, c = w.columnInfo(x, z);
-    if (c.h <= SEA + 2 || c.h > SEA + 20 || c.mount > 0.25 || c.forest > 0.1 || c.river > 0.02) return false;
+    const w = this.world, c = w.columnInfo(x, z), desert = c.desert > 0.5;
+    if (c.h <= SEA + 2 || c.h > SEA + 20 || c.mount > 0.25 || (c.forest > 0.1 && !desert) || c.river > 0.02) return false;
     for (const r of [14, 28, 42]) for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2 + r;
       const s = w.columnInfo(Math.round(x + Math.cos(a) * r), Math.round(z + Math.sin(a) * r));
-      if (s.h <= SEA + 1 || s.river > 0.04 || Math.abs(s.h - c.h) > 7 || s.forest > 0.3 || s.mount > 0.4) return false;
+      if (s.h <= SEA + 1 || s.river > 0.04 || Math.abs(s.h - c.h) > 7 || (s.forest > 0.3 && !desert) || s.mount > 0.4) return false;
     }
     return true;
   }
@@ -125,7 +136,7 @@ class VillageGen {
   layout(cx, cz, rng) {
     const ri = (a, b) => a + Math.floor(rng() * (b - a + 1));
     const G0 = this.colH(cx, cz);
-    const v = { x: cx, z: cz, G: G0, pieces: [], spawns: [], rects: [], brects: [], paths: new Set() };
+    const v = { x: cx, z: cz, G: G0, pieces: [], spawns: [], rects: [], brects: [], paths: new Set(), desert: this.world.columnInfo(cx, cz).desert > 0.5 };
     const inside = (x0, z0, x1, z1) => x0 >= cx - V_RADIUS && x1 <= cx + V_RADIUS && z0 >= cz - V_RADIUS && z1 <= cz + V_RADIUS;
     const overlap = list => (x0, z0, x1, z1) => list.some(r => x0 <= r[2] && x1 >= r[0] && z0 <= r[3] && z1 >= r[1]);
     const hits = overlap(v.rects), hitsBuilding = overlap(v.brects);
@@ -274,7 +285,7 @@ class VillageGen {
   build(chunk, villages) {
     const b = chunk.blocks, cx0 = chunk.cx * 16, cz0 = chunk.cz * 16, seed = this.world.seed;
     let maxY = 0;
-    const set = (x, y, z, id) => {
+    let set = (x, y, z, id) => {
       const lx = x - cx0, lz = z - cz0;
       if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < 1 || y >= CH) return;
       const i = bidx(lx, y, lz);
@@ -285,7 +296,9 @@ class VillageGen {
       }
     };
     const mine = (x, z) => x >= cx0 && x < cx0 + 16 && z >= cz0 && z < cz0 + 16;
+    const plain = set;
     for (const v of villages) {
+      set = v.desert ? (x, y, z, id) => plain(x, y, z, desertBlock(id)) : plain;
       for (const p of v.pieces) {
         if (p.x1 + 2 < cx0 || p.x0 - 2 > cx0 + 15 || p.z1 + 2 < cz0 || p.z0 - 2 > cz0 + 15) continue;
         switch (p.kind) {

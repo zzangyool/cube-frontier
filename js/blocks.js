@@ -36,6 +36,11 @@ const B = {
   MOSSY_STONE_BRICKS: 169, CRACKED_STONE_BRICKS: 170, IRON_BARS: 171,
   STONE_BRICK_STAIRS: 172,                                     // + facing 0..3
   SILVERFISH_SPAWNER: 176, COBWEB: 177, CHORUS_PLANT: 178, CHORUS_FLOWER: 179,
+  // deserts and abandoned mines
+  CACTUS: 180, DEAD_BUSH: 181, CUT_SANDSTONE: 182, CHISELED_SANDSTONE: 183,
+  SANDSTONE_STAIRS: 184,                                       // + facing 0..3
+  RAIL: 188,                                                   // + axis (0: runs along Z, 1: along X)
+  MUMMY_SPAWNER: 190,
 };
 const SPAWNER_MOBS = ['zombie', 'skeleton', 'spider'];
 // facing: 0 = -Z (north), 1 = +X (east), 2 = +Z (south), 3 = -X (west)
@@ -102,6 +107,7 @@ const EGG_TYPES = [
   ['piglin', 'X글린', [153, 93, 68], [249, 243, 164]], ['blaze', 'X레이즈', [246, 178, 6], [255, 252, 0]],
   ['magma_cube', 'X그마 큐브', [52, 0, 0], [252, 252, 0]], ['wither_skeleton', 'X더 스켈레톤', [20, 20, 20], [71, 77, 77]],
   ['enderman', 'X더맨', [22, 22, 22], [0, 0, 0]], ['silverfish', '좀벌레', [110, 110, 110], [48, 48, 48]],
+  ['mummy', '미라', [214, 198, 150], [120, 96, 62]],
 ];
 
 const R_NONE = 0, R_CUBE = 1, R_CROSS = 2, R_TORCH = 3, R_FLUID = 4;
@@ -961,6 +967,77 @@ PAINT.chorusFlower = (t, rng) => {
   }
   for (let y = 6; y < 10; y++) for (let x = 6; x < 10; x++) t.set(x, y, [232, 214, 236]);
 };
+// ----- deserts and mines -----
+const CACTUS_G = [72, 128, 46];
+PAINT.cactusSide = (t, rng) => {
+  // ribs running up and down, tufts of pale spines on them
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const rib = x % 4 === 1, groove = x % 4 === 3;
+    t.set(x, y, vary(CACTUS_G, (rib ? 1.18 : groove ? 0.72 : 0.95) + (rng() * 2 - 1) * 0.05));
+  }
+  for (let k = 0; k < 9; k++) {
+    const x = 1 + 4 * (rng() * 4 | 0), y = 1 + (rng() * 14 | 0);
+    t.set(x, y, [228, 226, 190]); t.set(x + (rng() < 0.5 ? 1 : -1), y - 1, [196, 192, 150]);
+  }
+};
+PAINT.cactusTop = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+    const f = d > 6 ? 0.78 : d > 5 ? 1.12 : d < 2 ? 1.2 : 1;
+    t.set(x, y, vary(CACTUS_G, f + (rng() * 2 - 1) * 0.05));
+  }
+  for (const [x, y] of [[4, 4], [11, 4], [4, 11], [11, 11], [7, 2], [2, 8], [13, 7], [8, 13]]) t.set(x, y, [228, 226, 190]);
+};
+PAINT.cactusBottom = (t, rng) => PAINT.noise(t, rng, [150, 176, 110], 0.05);
+PAINT.deadBush = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  // a dry stem from the ground, splitting into thin twigs
+  const twig = (x, y, dx, len, depth) => {
+    for (let j = 0; j < len; j++) {
+      t.set(Math.round(x), y, vary([118, 82, 42], 0.8 + rng() * 0.4));
+      x += dx; y--;
+      if (y < 1 || x < 0 || x > 15) return;
+      if (depth < 3 && rng() < 0.22) twig(x, y, dx + (rng() < 0.5 ? -0.6 : 0.6), 2 + (rng() * 4 | 0), depth + 1);
+    }
+  };
+  twig(7, 15, 0, 3, 0);
+  twig(7, 12, -0.5, 7, 1); twig(8, 12, 0.5, 7, 1); twig(7, 12, 0, 8, 1);
+};
+const SANDSTONE_C = [214, 199, 146];
+PAINT.cutSandstone = (t, rng) => {
+  // two smooth slabs with a groove between, lit along their top edges
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let f = 1 + (rng() * 2 - 1) * 0.03;
+    if (y === 7 || y === 15) f = 0.8; else if (y === 0 || y === 8) f = 1.08;
+    if (x === 0) f *= 1.04; else if (x === 15) f *= 0.92;
+    t.set(x, y, vary(SANDSTONE_C, f));
+  }
+};
+PAINT.chiseledSandstone = (t, rng) => {
+  // a frame, and a sun carved in the middle: a ring with eight rays
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let f = 1 + (rng() * 2 - 1) * 0.03;
+    if (x === 0 || y === 0) f = 1.1; else if (x === 15 || y === 15) f = 0.78;
+    else if (x === 1 || y === 1 || x === 14 || y === 14) f = 0.86;
+    const d = Math.hypot(x - 7.5, y - 7.5);
+    if (d > 2.2 && d < 3.4) f = 0.72;
+    else if (d <= 1.4) f = 0.8;
+    else if (d > 4.2 && d < 6.2 && x > 1 && x < 14 && y > 1 && y < 14) {
+      const a = Math.atan2(y - 7.5, x - 7.5) / (Math.PI / 4);
+      if (Math.abs(a - Math.round(a)) < 0.16) f = 0.74;
+    }
+    t.set(x, y, vary(SANDSTONE_C, f));
+  }
+};
+// rails: two iron bars on wooden ties, the bars along the tile's columns (alongX: along its rows)
+PAINT.rail = (t, rng, alongX) => {
+  const put = (x, y, c) => (alongX ? t.set(y, x, c) : t.set(x, y, c));
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  for (let y = 0; y < 16; y++) {
+    if (y % 4 === 1 || y % 4 === 2) for (let x = 1; x < 15; x++) put(x, y, vary([116, 84, 50], (y % 4 === 1 ? 1.08 : 0.86) + (rng() * 2 - 1) * 0.05));
+    put(2, y, [168, 168, 174]); put(3, y, [118, 118, 124]); put(12, y, [168, 168, 174]); put(13, y, [118, 118, 124]);
+  }
+};
 
 function addTile(name, painter, animated) {
   const idx = Tex.count++;
@@ -1092,6 +1169,14 @@ function buildAtlas() {
   addTile('cobweb', PAINT.cobweb);
   addTile('chorus_plant', PAINT.chorusPlant);
   addTile('chorus_flower', PAINT.chorusFlower);
+  addTile('cactus_side', PAINT.cactusSide);
+  addTile('cactus_top', PAINT.cactusTop);
+  addTile('cactus_bottom', PAINT.cactusBottom);
+  addTile('dead_bush', PAINT.deadBush);
+  addTile('cut_sandstone', PAINT.cutSandstone);
+  addTile('chiseled_sandstone', PAINT.chiseledSandstone);
+  addTile('rail_z', (t, r) => PAINT.rail(t, r, false));
+  addTile('rail_x', (t, r) => PAINT.rail(t, r, true));
 
   const c = document.createElement('canvas');
   c.width = c.height = ATLAS_PX;
@@ -1340,8 +1425,30 @@ function initRegistry() {
   // chorus plants grow on end stone in the outer End; a broken stem takes everything it held up with it
   defBlock(B.CHORUS_PLANT, '후렴초', { tiles: 'chorus_plant', render: R_CHORUS, opaque: false, hardness: 0.4, tool: 'axe', mat: 'wood', drop: null, chorus: true, blast: 0.4, sel: [3 / 16, 0, 3 / 16, 13 / 16, 1, 13 / 16] });
   defBlock(B.CHORUS_FLOWER, '후렴화', { tiles: 'chorus_flower', opaque: false, cutout: true, hardness: 0.4, tool: 'axe', mat: 'wood', chorus: true, blast: 0.4 });
+  // ----- deserts and abandoned mines -----
+  // a cactus stands on sand (or more cactus), grows up to 3 tall and pricks whatever touches it
+  defBlock(B.CACTUS, '선인장', {
+    tiles: { top: 'cactus_top', bottom: 'cactus_bottom', side: 'cactus_side' }, render: R_BOX, box: [1 / 16, 0, 1 / 16, 15 / 16, 1, 15 / 16],
+    opaque: false, hardness: 0.4, mat: 'cloth', needsSupport: true, tick: true, cactus: true, blast: 0.4,
+  });
+  defBlock(B.DEAD_BUSH, '마른 덤불', { tiles: 'dead_bush', render: R_CROSS, solid: false, opaque: false, hardness: 0, mat: 'grass', replaceable: true, needsSupport: true, fluidBreaks: true, cutout: true, drop: I.STICK, dropN: [0, 2], blast: 0 });
+  defBlock(B.CUT_SANDSTONE, '깎은 사암', Object.assign({ tiles: { top: 'sandstone_top', bottom: 'sandstone_top', side: 'cut_sandstone' }, hardness: 0.8, blast: 0.8 }, pick1));
+  defBlock(B.CHISELED_SANDSTONE, '조각된 사암', Object.assign({ tiles: { top: 'sandstone_top', bottom: 'sandstone_top', side: 'chiseled_sandstone' }, hardness: 0.8, blast: 0.8 }, pick1));
+  for (let f = 0; f < 4; f++) {
+    defBlock(B.SANDSTONE_STAIRS + f, '사암 계단', Object.assign({ tiles: { top: 'sandstone_top', bottom: 'sandstone_top', side: 'sandstone_side' }, render: R_STAIRS, opaque: false, hardness: 0.8, facing: f, drop: B.SANDSTONE_STAIRS, pick: B.SANDSTONE_STAIRS, hidden: f > 0, blast: 0.8 }, pick1));
+  }
+  // rails: found in abandoned mines; laid along the way the player looks
+  for (let a = 0; a < 2; a++) {
+    defBlock(B.RAIL + a, '레일', {
+      tiles: a ? 'rail_x' : 'rail_z', render: R_BOX, box: [0, 0, 0, 1, 1 / 16, 1], sel: [0, 0, 0, 1, 2 / 16, 1], solid: false, opaque: false, cutout: true,
+      hardness: 0.7, tool: 'pickaxe', mat: 'metal', needsSupport: true, fluidBreaks: true, drop: B.RAIL, pick: B.RAIL, hidden: a > 0, rail: { axis: a }, blast: 0.7,
+    });
+  }
+  defBlock(B.MUMMY_SPAWNER, '몬스터 스포너 (미라)', {
+    tiles: 'spawner', opaque: false, cutout: true, hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, mat: 'metal', drop: null, spawner: 'mummy', tick: true, blast: 5, xp: [15, 43],
+  });
   // what fire burns (TNT it lights instead)
-  for (const id of [B.PLANKS, B.LOG, B.LEAVES, B.BOOKSHELF, B.FENCE, B.CRAFTING_TABLE, B.TALL_GRASS, B.FLOWER_RED, B.FLOWER_YELLOW, B.TNT, ...WOOL_COLORS.map(w => w.id)]) B_FLAM[id] = 1;
+  for (const id of [B.PLANKS, B.LOG, B.LEAVES, B.BOOKSHELF, B.FENCE, B.CRAFTING_TABLE, B.TALL_GRASS, B.FLOWER_RED, B.FLOWER_YELLOW, B.TNT, B.DEAD_BUSH, ...WOOL_COLORS.map(w => w.id)]) B_FLAM[id] = 1;
   for (let f = 0; f < 4; f++) B_FLAM[B.OAK_STAIRS + f] = 1;
   for (let k = 0; k < 8; k++) B_FLAM[B.BED + k] = 1;
   // silk touch keeps these as they are; fortune multiplies ore drops; xp: experience for mining them
@@ -1601,7 +1708,7 @@ function blockIconCanvas(id) {
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   const r = B_RENDER[id], f = B_FACES[id];
-  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE || BLOCKS[id].rail) {
     ctx.drawImage(tileCanvas(f[0], 1), 0, 0, 16, 16, 4, 4, 40, 40);
     return c;
   }

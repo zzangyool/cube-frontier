@@ -9,7 +9,7 @@ function blockItemGeometry(id) {
   if (_itemGeoCache[id]) return _itemGeoCache[id];
   const r = B_RENDER[id];
   let g;
-  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE || BLOCKS[id].rail) {
     g = null; // rendered as flat icon
   } else {
     g = new THREE.BoxGeometry(1, 1, 1);

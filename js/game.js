@@ -10,7 +10,7 @@ const COMMANDS = [
   { name: 'gamemode', alias: ['gm'], args: ['<모드>'], desc: '게임 모드 바꾸기 (G키와 같음)', opts: [() => ['survival', 'creative', 'spectator']] },
   { name: 'time', args: ['set', '<시간>'], desc: '시간 바꾸기 (방장만)', opts: [() => ['set'], () => ['day', 'noon', 'sunset', 'night', 'midnight', '0', '6000', '12000', '18000']] },
   { name: 'weather', args: ['<날씨>'], desc: '날씨 바꾸기 (방장만)', opts: [() => ['clear', 'rain', 'thunder']] },
-  { name: 'locate', args: ['<구조물>'], desc: '가장 가까운 마을·유적(X더에서는 요새) 좌표 찾기', opts: [() => ['village', 'stronghold', 'fortress']] },
+  { name: 'locate', args: ['<구조물>'], desc: '가장 가까운 마을·유적·사막 신전·폐광(X더에서는 요새) 좌표 찾기', opts: [() => ['village', 'stronghold', 'fortress', 'temple', 'mineshaft']] },
   {
     name: 'tp', args: ['<x>', '<y>', '<z>'], desc: '순간이동 (~ = 지금 위치, ~5 = 지금 위치 + 5)',
     opts: [0, 1, 2].map(k => g => ['~', String(Math.floor(k === 0 ? shownX(g.player.pos.x) : g.player.pos.getComponent(k)))]),
@@ -209,7 +209,7 @@ class Game {
     else if (/^-?\d+$/.test(seedText)) seed = parseInt(seedText, 10) | 0;
     else seed = hashString(seedText) | 0;
     const data = {
-      version: 1, id: SaveManager.newId(), name: name || '새로운 월드', seed, seedText: seedText || String(seed),
+      version: 1, gen: GEN_VERSION, id: SaveManager.newId(), name: name || '새로운 월드', seed, seedText: seedText || String(seed),
       mode, created: Date.now(), time: 0.03,
     };
     this.startWorld(data);
@@ -226,7 +226,8 @@ class Game {
     this.disposeWorld();
     this.worldData = data;
     this.mode = data.mode;
-    this.world = new World(data.seed, World.deserializeMods(data.mods));
+    // (worlds saved before deserts, mines and the new caves keep the land they were made with: gen 1)
+    this.world = new World(data.seed, World.deserializeMods(data.mods), data.gen);
     this.mobs = new MobManager(this);
     this.mobs.deserialize(data.mobs);
     this.attackTimer = 10; this.bowCharge = 0; this.targetMob = null; this.targetPlayer = null;
@@ -300,7 +301,7 @@ class Game {
   buildSaveData() {
     const d = this.worldData;
     return {
-      version: 1, id: d.id, name: d.name, seed: d.seed, seedText: d.seedText, mode: this.mode, created: d.created,
+      version: 1, gen: d.gen || 1, id: d.id, name: d.name, seed: d.seed, seedText: d.seedText, mode: this.mode, created: d.created,
       time: this.time, player: this.player.toJSON(), inventory: this.inventory.toJSON(), mods: this.world.serializeMods(),
       mobs: this.mobs.serialize(), furnaces: Object.fromEntries(this.furnaces), chests: Object.fromEntries(this.chests),
       lanPlayers: d.lanPlayers || {}, weather: this.weather.toJSON(), portals: this.portals.toJSON(), end: this.endFight.toJSON(),
@@ -361,7 +362,7 @@ class Game {
   startRemoteWorld(w) {
     const saved = w.saved || {};
     this.startWorld({
-      remote: true, name: w.world, seed: w.seed, seedText: w.seedText, mode: w.mode, time: w.time, mods: w.mods,
+      remote: true, name: w.world, seed: w.seed, seedText: w.seedText, gen: w.gen || 1, mode: w.mode, time: w.time, mods: w.mods,
       player: saved.player, inventory: saved.inventory, spawnAt: w.spawn,
     });
   }
@@ -486,7 +487,19 @@ class Game {
           say(f ? `가장 가까운 X더 요새: X ${shownX(f.x)}, Z ${f.z} (약 ${f.dist}블록)  /tp ${shownX(f.x)} ${f.y} ${f.z}` : '가까운 곳에 X더 요새가 없습니다.');
           return;
         }
-        if (what !== 'village') { say('사용법: /locate village | stronghold | fortress'); return; }
+        if (what === 'temple' || what === 'mineshaft') {
+          if (!hasWeather(p.pos.x)) { say(what === 'temple' ? '사막 신전은 오버월드에만 있습니다.' : '폐광은 오버월드에만 있습니다.'); return; }
+          if (this.world.gen < 2) { say('이 월드는 사막·폐광이 생기기 전에 만들어졌습니다. 새 월드에서 찾아보세요.'); return; }
+          if (what === 'temple') {
+            const t = this.world.deserts.locate(Math.floor(p.pos.x), Math.floor(p.pos.z));
+            say(t ? `가장 가까운 사막 신전: X ${t.x}, Z ${t.z} (약 ${t.dist}블록)  /tp ${t.entry.x} ${t.entry.y} ${t.entry.z}` : '가까운 곳에 사막 신전이 없습니다.');
+          } else {
+            const m = this.world.mineshafts.locate(Math.floor(p.pos.x), Math.floor(p.pos.z));
+            say(m ? `가장 가까운 폐광의 중앙 홀: X ${m.x}, Y ${m.y}, Z ${m.z} (약 ${m.dist}블록)  /tp ${m.x} ${m.y} ${m.z}` : '가까운 곳에 폐광이 없습니다.');
+          }
+          return;
+        }
+        if (what !== 'village') { say('사용법: /locate village | stronghold | fortress | temple | mineshaft'); return; }
         if (inNether(p.pos.x)) { say('X더에는 마을이 없습니다.'); return; }
         if (inEnd(p.pos.x)) { say('X드에는 마을이 없습니다.'); return; }
         const v = this.world.villages.locate(Math.floor(p.pos.x), Math.floor(p.pos.z));
@@ -903,8 +916,11 @@ class Game {
     let c = this.chests.get(k);
     if (!c) {
       const natural = this.world.isNatural(x, y, z);
-      const sh = !inNether(x) && !inEnd(x) ? this.world.strongholds.pieceAt(x, y, z) : null;
-      const kind = inNether(x) ? 'fortress' : sh ? (sh.kind === 'library' ? 'library' : 'stronghold') : this.world.villages.at(x, z) ? 'village' : 'dungeon';
+      const over = !inNether(x) && !inEnd(x), w = this.world;
+      const sh = over ? w.strongholds.pieceAt(x, y, z) : null;
+      const temple = over && !sh ? w.deserts.templeAt(x, z) : null;
+      const kind = inNether(x) ? 'fortress' : sh ? (sh.kind === 'library' ? 'library' : 'stronghold')
+        : temple && y < temple.G ? 'desert_temple' : over && w.mineshafts.pieceAt(x, y, z) ? 'mineshaft' : w.villages.at(x, z) ? 'village' : 'dungeon';
       c = { slots: natural ? chestLoot(kind, mulberry32(hash3i(this.world.seed, x, y * 31 + 7, z))) : new Array(27).fill(null) };
       this.chests.set(k, c);
     }
@@ -1065,7 +1081,15 @@ class Game {
       this.selectSlot((this.inventory.selected + d + 9) % 9);
     }, { passive: true });
     window.addEventListener('contextmenu', e => e.preventDefault());
-    window.addEventListener('beforeunload', () => { if (this.world && this.state !== 'loading' && this.state !== 'title') this.saveWorld(false); });
+    window.addEventListener('beforeunload', e => {
+      if (!this.world || this.state === 'loading' || this.state === 'title') return;
+      this.saveWorld(false);
+      // in a world, closing the tab (a stray X or Ctrl+W) or reloading asks first; the browser shows its own
+      // "leave this site?" box (it doesn't allow a page's own wording). Not when driven by tests (?nolock).
+      if (this.noLock) return;
+      e.preventDefault();
+      e.returnValue = '';
+    });
   }
 
   onKeyDown(e) {
@@ -1215,7 +1239,7 @@ class Game {
     const def = BLOCKS[id];
     const tool = explosion ? null : this.heldTool();
     const held = explosion ? null : this.inventory.held;
-    if (tool && tool.type === 'shears' && (id === B.LEAVES || id === B.TALL_GRASS)) return [[id, 1]];
+    if (tool && tool.type === 'shears' && (id === B.LEAVES || id === B.TALL_GRASS || id === B.DEAD_BUSH)) return [[id, 1]];
     // silk touch keeps the block itself
     if (def.silk && enchLevel(held, 'silk_touch')) return [[id === B.FURNACE_LIT ? B.FURNACE : id, 1]];
     if (def.bed) return def.bed.head ? [] : [[I.BED, 1]];
@@ -1228,7 +1252,7 @@ class Game {
     if (def.dropN || def.fortune) {
       let n = def.dropN ? rnd(def.dropN[0], def.dropN[1]) : 1;
       if (fortune && def.fortune) n *= Math.max(0, rnd(0, fortune + 1) - 1) + 1;   // the original's fortune bonus
-      return [[def.drop, n]];
+      return n > 0 ? [[def.drop, n]] : [];
     }
     if (id === B.TALL_GRASS) return Math.random() < 0.125 ? [[I.SEEDS, 1]] : [];
     if (def.crop) {
@@ -1446,6 +1470,14 @@ class Game {
     if (id === B.CHEST) id += (this.lookFacing() + 2) & 3;
     // an X더 포탈 틀 faces the player (its portal goes on that side)
     if (id === B.END_FRAME) id += (this.lookFacing() + 2) & 3;
+    // rails run the way the player looks
+    if (id === B.RAIL) id += this.lookFacing() & 1;
+    // a cactus grows on sand or more cactus, with nothing solid beside it
+    if (id === B.CACTUS) {
+      const below = w.getBlock(px, py - 1, pz);
+      if (below !== B.SAND && below !== B.CACTUS) return false;
+      if (DIRS4.some(([dx, dz]) => { const n = w.getBlock(px + dx, py, pz + dz); return n > 0 && B_SOLID[n]; })) return false;
+    }
     // chorus grows on end stone or more chorus
     if (BLOCKS[id].chorus) {
       const below = w.getBlock(px, py - 1, pz);
@@ -1463,11 +1495,11 @@ class Game {
     }
     const nd = BLOCKS[id];
     if (nd.solid && (p.intersectsBlock(px, py, pz) || this.mobs.intersectsBlock(px, py, pz) || (this.net && this.net.playerAt(px, py, pz)))) return false;
-    if (nd.needsSupport && id !== B.SUGAR_CANE) {
+    if (nd.needsSupport && id !== B.SUGAR_CANE && id !== B.CACTUS) {
       const below = w.getBlock(px, py - 1, pz);
       if (!(below > 0 && B_OPAQUE[below])) return false;
-      // nether roots and fungi grow on nylium and soul soil too
-      const soil = nd.netherPlant ? [B.GRASS, B.DIRT, B.CRIMSON_NYLIUM, B.WARPED_NYLIUM, B.SOUL_SOIL] : [B.GRASS, B.DIRT];
+      // nether roots and fungi grow on nylium and soul soil too; a dead bush on sand
+      const soil = nd.netherPlant ? [B.GRASS, B.DIRT, B.CRIMSON_NYLIUM, B.WARPED_NYLIUM, B.SOUL_SOIL] : id === B.DEAD_BUSH ? [B.SAND, B.DIRT, B.GRASS] : [B.GRASS, B.DIRT];
       if (nd.render === R_CROSS && id !== B.MUSHROOM_RED && id !== B.MUSHROOM_BROWN && !soil.includes(below)) return false;
     }
     w.setBlock(px, py, pz, id);
@@ -2505,6 +2537,12 @@ class Game {
           let h = 1;
           while (h < 3 && w.getBlock(x, y - h, z) === B.SUGAR_CANE) h++;
           if (h < 3) w.setBlock(x, y + 1, z, B.SUGAR_CANE);
+        } else if (id === B.CACTUS) {
+          // a little slower than sugar cane, and only into a cell with nothing solid beside it
+          if (Math.random() > 1 / 160 || w.getBlock(x, y + 1, z) !== B.AIR) continue;
+          let h = 1;
+          while (h < 3 && w.getBlock(x, y - h, z) === B.CACTUS) h++;
+          if (h < 3 && !DIRS4.some(([dx, dz]) => B_SOLID[Math.max(0, w.getBlock(x + dx, y + 1, z + dz))])) w.setBlock(x, y + 1, z, B.CACTUS);
         } else if (d.spawner && Math.random() < 1 / 20) this.mobs.runSpawner(x, y, z, d.spawner);
       }
     }
@@ -2516,7 +2554,7 @@ class Game {
     const w = this.world, below = w.getBlock(x, y - 1, z);
     const eternal = id === B.SOUL_FIRE ? below === B.SOUL_SAND || below === B.SOUL_SOIL : below === B.NETHERRACK || below === B.MAGMA;
     if (eternal) return;
-    if (this.weather.rain > 0.3 && hasWeather(x) && this.weather.columnTop(x, z).y <= y + 1 && Math.random() < 0.6) { w.setBlock(x, y, z, B.AIR); return; }
+    if (this.weather.rain > 0.3 && hasWeather(x) && this.weather.columnTop(x, z).y <= y + 1 && !this.weather.columnTop(x, z).dry && Math.random() < 0.6) { w.setBlock(x, y, z, B.AIR); return; }
     let fuel = B_FLAM[below] === 1;
     for (const [dx, dy, dz] of NB7) {
       if (!dx && !dy && !dz) continue;

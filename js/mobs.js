@@ -210,6 +210,9 @@ const PINK = [238, 160, 158], PINK_D = [218, 128, 130];
 const COW_B = [72, 52, 38], COW_W = [232, 230, 224], MUZZLE = [206, 176, 156];
 const SHEEP_SKIN = [226, 204, 184], SHEEP_FACE = [218, 200, 178], WOOL_BASE = [246, 246, 246];
 const Z_SKIN = [92, 142, 78], Z_HAIR = [54, 90, 46], Z_SHIRT = [42, 118, 126], Z_PANTS = [58, 54, 124], Z_SHOE = [70, 70, 70];
+// a mummy's bandages: strips wound round at a slant, here and there a dark gap
+const MU_WRAP = [214, 198, 150], MU_WRAP_D = [180, 162, 116], MU_GAP = [72, 58, 40];
+const mummyWrap = (x, y, w, h, rng) => (rng() < 0.07 ? noisy(MU_GAP, 0.2, rng) : noisy((y + (x >> 1)) % 3 === 0 ? MU_WRAP_D : MU_WRAP, 0.08, rng));
 const BONE_C = [204, 204, 198], BONE_D = [150, 150, 144];
 const SP = [52, 44, 38], SP_L = [86, 72, 60];
 const V_SKIN = [186, 134, 104], V_SKIN_D = [160, 112, 86], V_BROW = [66, 46, 34];
@@ -337,7 +340,7 @@ const MOB_DEFS = {
     },
   },
   zombie: {
-    name: '좀비', hostile: true, undead: true, w: 0.6, h: 1.95, eye: 1.74, hp: 20, armor: 2, speed: 1.0, chase: 2.6, follow: 35,
+    name: '좀비', hostile: true, undead: true, zombieLike: true, w: 0.6, h: 1.95, eye: 1.74, hp: 20, armor: 2, speed: 1.0, chase: 2.6, follow: 35,
     stride: 3.0, damage: [0, 2, 3, 4.5], cause: '좀비에게 살해당했습니다',
     parts: [
       { n: 'legL', s: [4, 12, 4], p: [-2, 12, 0], o: [0, -6, 0], anim: 'legA', paint: humanLegs(Z_SHIRT, Z_PANTS, Z_SHOE) },
@@ -357,6 +360,31 @@ const MOB_DEFS = {
       const d = [], n = rnd(0, 2);
       if (n) d.push([I.ROTTEN_FLESH, n]);
       if (byPlayer && Math.random() < 0.025) d.push([I.IRON_INGOT, 1]);
+      return d;
+    },
+  },
+  // the desert's zombie: wrapped in old bandages, it doesn't burn in the sun, and its touch makes you hungry
+  mummy: {
+    name: '미라', hostile: true, undead: true, zombieLike: true, sunProof: true, hungerHit: true, w: 0.6, h: 1.95, eye: 1.74, hp: 20, armor: 2,
+    speed: 1.0, chase: 2.6, follow: 35, stride: 3.0, damage: [0, 2, 3, 4.5], cause: '미라에게 살해당했습니다',
+    parts: [
+      { n: 'legL', s: [4, 12, 4], p: [-2, 12, 0], o: [0, -6, 0], anim: 'legA', paint: P(MU_WRAP, 0.08, { all: mummyWrap }) },
+      { n: 'legR', s: [4, 12, 4], p: [2, 12, 0], o: [0, -6, 0], anim: 'legB', paint: P(MU_WRAP, 0.08, { all: mummyWrap }) },
+      { n: 'body', s: [8, 12, 4], p: [0, 24, 0], o: [0, -6, 0], paint: P(MU_WRAP, 0.08, { all: mummyWrap }) },
+      {
+        n: 'head', s: [8, 8, 8], p: [0, 24, 0], o: [0, 4, 0], anim: 'head', paint: P(MU_WRAP, 0.08, {
+          pz: (x, y, w, h, rng) => (y === 3 && x >= 1 && x <= 6 ? MU_GAP : y === 4 && (x === 2 || x === 5) ? [250, 186, 64] : y === 4 && (x === 1 || x === 6) ? MU_GAP
+            : y === 6 && x >= 3 && x <= 4 ? MU_GAP : mummyWrap(x, y, w, h, rng)),
+          all: mummyWrap,
+        }),
+      },
+      { n: 'armL', s: [4, 12, 4], p: [-6, 22, 0], o: [0, -4, 0], anim: 'armL', paint: P(MU_WRAP, 0.08, { all: mummyWrap }) },
+      { n: 'armR', s: [4, 12, 4], p: [6, 22, 0], o: [0, -4, 0], anim: 'armR', paint: P(MU_WRAP, 0.08, { all: mummyWrap }) },
+    ],
+    drops: (m, byPlayer) => {
+      const d = [], n = rnd(0, 2);
+      if (n) d.push([I.ROTTEN_FLESH, n]);
+      if (byPlayer && Math.random() < 0.04) d.push([I.GOLD_NUGGET, rnd(1, 3)]);
       return d;
     },
   },
@@ -1366,7 +1394,7 @@ class Mob {
     this.fearT = (this.fearT || 0) - dt;
     if (this.fearT <= 0) {
       this.fearT = 0.5;
-      const z = mgr.nearest(this.pos, m => m.type === 'zombie' && m.alive, 8);
+      const z = mgr.nearest(this.pos, m => m.def.zombieLike && m.alive, 8);
       if (z) { this.panicT = Math.max(this.panicT, 1.5); this.panicFrom = { x: z.pos.x, z: z.pos.z }; }
     }
     if (this.panicT > 0) { this.panicStep(dt); return; }
@@ -1377,7 +1405,7 @@ class Mob {
       return;
     }
     const h = this.home;
-    if (h && (mgr.dayFactor < 0.35 || g.weather.rain > 0.5)) {
+    if (h && (mgr.dayFactor < 0.35 || (g.weather.rain > 0.5 && !g.world.isDry(Math.floor(this.pos.x), Math.floor(this.pos.z))))) {
       const dx = h[0] + 0.5 - this.pos.x, dz = h[2] + 0.5 - this.pos.z, d = Math.hypot(dx, dz);
       if (d < 1.2 && Math.abs(this.pos.y - h[1]) < 1.5) { this.path = null; this.idleLookAround(dt); return; }
       if (d < 72) {
@@ -1458,7 +1486,7 @@ class Mob {
     if (this.target && !this.target.targetable) this.target = null;
     let pl = this.target || g.nearestPlayer(this.pos, true);
     // zombies also go after villagers
-    if (this.type === 'zombie' && !this.target) {
+    if (def.zombieLike && !this.target) {
       const v = mgr.nearest(this.pos, m => m.def.villager && m.alive, 16);
       if (v && (!pl || v.pos.distanceToSquared(this.pos) < pl.pos.distanceToSquared(this.pos))) pl = v;
     }
@@ -1519,7 +1547,8 @@ class Mob {
       this.swingT = 0.35;
       const dmg = def.damage[mgr.difficulty];
       // a wither skeleton's blow withers (10 seconds)
-      pl.damage(dmg, def.cause, this.pos, 5.5, { by: this, effect: def.wither ? ['wither', 10] : null });
+      // (a mummy's blow makes you hungry for 7 seconds)
+      pl.damage(dmg, def.cause, this.pos, 5.5, { by: this, effect: def.wither ? ['wither', 10] : def.hungerHit ? ['hunger', 7] : null });
     }
   }
 
@@ -1723,6 +1752,12 @@ class Mob {
   // ---------- per-frame ----------
   hazards(dt) {
     const g = this.game, mgr = this.mgr, def = this.def;
+    // a cactus pricks
+    this.cactusT = (this.cactusT || 0) - dt;
+    if (this.cactusT <= 0) {
+      this.cactusT = 0.5;
+      if (g.world.touchesCactus(this.pos.x, this.pos.y, this.pos.z, this.bw / 2, this.bh)) this.hurt(1, null, 0, false);
+    }
     if (def.fireImmune) {
       this.fire = 0;
       // a blaze is hurt by water
@@ -1742,7 +1777,8 @@ class Mob {
       if (this.lavaT <= 0) { this.lavaT = 0.5; this.hurt(4, null, 0, false); }
     }
     if (this.inWater) this.fire = 0;
-    const wet = g.weather.rain > 0.3;
+    // (rain never reaches the desert)
+    const wet = g.weather.rain > 0.3 && !g.world.isDry(Math.floor(this.pos.x), Math.floor(this.pos.z));
     if (this.def.undead || (wet && this.fire > 0)) {
       this.sunT -= dt;
       if (this.sunT <= 0) {
@@ -1751,7 +1787,7 @@ class Mob {
         const sky = (l >> 4) >= 15;
         // the undead burn in sunlight, but not in the rain, which puts fires out
         if (sky && wet) this.fire = 0;
-        else if (this.def.undead && sky && mgr.dayFactor > 0.6 && !this.inWater) this.fire = Math.max(this.fire, 8);
+        else if (this.def.undead && !this.def.sunProof && sky && mgr.dayFactor > 0.6 && !this.inWater) this.fire = Math.max(this.fire, 8);
       }
     }
     if (this.fire > 0) {
@@ -1842,7 +1878,7 @@ class Mob {
         case 'head': pv.rotation.y = this.headYaw; pv.rotation.x = this.headPitch; break;
         case 'armL': case 'armR': {
           const side = s.anim === 'armL' ? 1 : -1;
-          if (this.type === 'zombie') {
+          if (def.zombieLike) {
             const atk = this.swingT > 0 ? Math.sin((this.swingT / 0.35) * Math.PI) * 0.6 : 0;
             pv.rotation.x = -1.45 + Math.sin(t * 2 + side) * 0.06 + atk;
             pv.rotation.z = side * -0.05;
@@ -2446,7 +2482,9 @@ class MobManager {
       if (players.some(pl => Math.hypot(s.x + 0.5 - pl.pos.x, s.y - pl.pos.y, s.z + 0.5 - pl.pos.z) < 24)) continue;
       // (an X더맨 now and then, alone or a few together, like the original)
       const r = Math.random() * 4.2;
-      const type = r < 1 ? 'zombie' : r < 2 ? 'skeleton' : r < 3 ? 'spider' : r < 4 ? 'creeper' : 'enderman';
+      let type = r < 1 ? 'zombie' : r < 2 ? 'skeleton' : r < 3 ? 'spider' : r < 4 ? 'creeper' : 'enderman';
+      // on desert sand most zombies are mummies
+      if (type === 'zombie' && s.below === B.SAND && g.world.isDry(s.x, s.z) && Math.random() < 0.8) type = 'mummy';
       if (type === 'spider' && !(PF.clear(g.world, s.x + 1, s.y, s.z, 1) || PF.clear(g.world, s.x - 1, s.y, s.z, 1))) continue;
       const n = type === 'enderman' ? rnd(1, 2) : rnd(1, 3);
       let spawned = 0;
@@ -2723,7 +2761,7 @@ class MobManager {
       m.aiming = !!(fl & 8);
       const sh = !!(fl & 16);
       if (sh !== m.sheared) { m.sheared = sh; m.updateWool(); }
-      if ((fl & 32) && !m.swingFlag) m.swingT = m.type === 'zombie' ? 0.35 : m.type === 'iron_golem' ? 0.5 : 0.25;
+      if ((fl & 32) && !m.swingFlag) m.swingT = m.def.zombieLike ? 0.35 : m.type === 'iron_golem' ? 0.5 : 0.25;
       m.swingFlag = !!(fl & 32);
       m.inWater = !!(fl & 64);
       m.fuseOn = !!(fl & 128);

@@ -138,6 +138,19 @@ const LOOT_TABLES = {
   library: () => [
     { rolls: [2, 10], items: [[I.BOOK, 1, 3, 20], [I.PAPER, 2, 7, 20], ['book', 1, 1, 10]] },
   ],
+  // abandoned mines: rails, torches, food and the miners' leftovers
+  mineshaft: () => [
+    { rolls: [1, 1], items: [[I.GOLDEN_APPLE, 1, 1, 20], ['book', 1, 1, 10], [I.IRON_PICKAXE, 1, 1, 5], [null, 0, 0, 25]] },
+    { rolls: [2, 4], items: [[I.IRON_INGOT, 1, 5, 10], [I.GOLD_INGOT, 1, 3, 5], [I.LAPIS, 4, 9, 5], [I.DIAMOND, 1, 2, 3], [I.COAL, 3, 8, 10],
+      [I.BREAD, 1, 3, 15], [I.SEEDS, 2, 4, 10], [I.BAKED_POTATO, 1, 3, 10]] },
+    { rolls: [3, 3], items: [[B.RAIL, 4, 8, 20], [B.TORCH, 1, 16, 15], [I.STICK, 2, 6, 10], [B.PLANKS, 2, 8, 10]] },
+  ],
+  // the desert temple's treasure room
+  desert_temple: () => [
+    { rolls: [2, 4], items: [[I.DIAMOND, 1, 3, 5], [I.IRON_INGOT, 1, 5, 15], [I.GOLD_INGOT, 2, 7, 15], [EM, 1, 3, 15], [I.BONE, 4, 6, 25],
+      [I.SPIDER_EYE, 1, 3, 25], [I.ROTTEN_FLESH, 3, 7, 16], ['book', 1, 1, 20], [I.GOLDEN_APPLE, 1, 1, 20], [I.ARMOR + 2 * 4 + 1, 1, 1, 10]] },
+    { rolls: [4, 4], items: [[I.BONE, 1, 8, 10], [I.GUNPOWDER, 1, 8, 10], [I.ROTTEN_FLESH, 1, 8, 10], [I.STRING, 1, 8, 10], [B.SAND, 1, 8, 10]] },
+  ],
   village: () => [
     { rolls: [3, 8], items: [[I.DIAMOND, 1, 3, 3], [I.IRON_INGOT, 1, 5, 10], [I.GOLD_INGOT, 1, 3, 5], [I.BREAD, 1, 3, 15], [I.APPLE, 1, 3, 15],
       [I.IRON_PICKAXE, 1, 1, 5], [I.IRON_SWORD, 1, 1, 5], [I.ARMOR + 3 * 4 + 1, 1, 1, 5], [I.ARMOR + 3 * 4, 1, 1, 5], [I.ARMOR + 3 * 4 + 2, 1, 1, 5],
@@ -154,6 +167,7 @@ function chestLoot(kind, rng) {
     for (let k = 0; k < n; k++) {
       let r = rng() * tot, e = pool.items[0];
       for (const it of pool.items) { r -= it[3]; if (r <= 0) { e = it; break; } }
+      if (e[0] === null) continue;   // (an empty roll)
       const s = e[0] === 'book' ? enchantedStack(I.BOOK, 30, true, rng) : { id: e[0], count: ri(e[1], e[2]) };
       if (e[0] !== 'book' && toolDur(s.id) !== undefined) s.dur = toolDur(s.id);
       const free = [];

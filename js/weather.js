@@ -131,13 +131,14 @@ class Weather {
     this.bolts.push({ mesh, t: 0 });
   }
 
-  // highest block rain lands on in a column (+1), and whether it snows there; y < 0: not loaded
+  // highest block rain lands on in a column (+1), whether it snows there, and whether it's desert (dry: no rain
+  // or snow at all); y < 0: not loaded
   columnTop(x, z) {
     const k = x * 100003 + z;
     let c = this.cols.get(k);
     if (c) return c;
     const w = this.game.world, ch = w.getChunk(x >> 4, z >> 4);
-    c = { y: -1, snow: false };
+    c = { y: -1, snow: false, dry: w.isDry(x, z) };
     if (ch) {
       const lx = x & 15, lz = z & 15;
       for (let y = Math.min(CH - 1, ch.maxY + 1); y >= 0; y--) {
@@ -203,6 +204,8 @@ class Weather {
       this.soundT = 0.5;
       const c = this.columnTop(Math.floor(cam.x), Math.floor(cam.z));
       this.exposure = c.y >= 0 && c.y <= cam.y + 0.5 ? 1 : 0.35;
+      // (in the desert nothing falls, and nothing puts a fire out)
+      if (c.dry) this.exposure = 0;
       const snowy = c.snow;
       Sound.rain(g.state === 'title' || underwater || snowy || !hasWeather(cam.x) ? 0 : this.rain * this.exposure, this.exposure < 1);
     }
@@ -214,7 +217,7 @@ class Weather {
     const x = cam.x + Math.cos(a) * r, z = cam.z + Math.sin(a) * r;
     const c = this.columnTop(Math.floor(x), Math.floor(z));
     const ceil = cam.y + 22;
-    if (c.y < 0 || c.y > ceil - 1) { d[o + 4] = 0; return; }
+    if (c.y < 0 || c.y > ceil - 1 || c.dry) { d[o + 4] = 0; return; }
     d[o] = x; d[o + 2] = z; d[o + 3] = c.y;
     d[o + 1] = anyHeight ? c.y + Math.random() * (ceil - c.y) : ceil - Math.random() * 6;
     d[o + 4] = c.snow ? 2 : 1;

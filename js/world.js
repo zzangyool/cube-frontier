@@ -5,6 +5,9 @@ const CS = 16;          // chunk size (x,z)
 const CH = 128;         // world height
 const SEA = 54;         // sea level
 const CHUNK_VOL = CS * CS * CH;
+// world generation version, saved with each world: 1 = the first terrain; 2 = deserts, abandoned mines and bigger caves.
+// A world keeps the version it was made with, so land already explored never changes under the player.
+const GEN_VERSION = 2;
 
 function bidx(x, y, z) { return x | (z << 4) | (y << 8); }
 function ckey(cx, cz) { return ((cx + 32768) << 16) | ((cz + 32768) & 0xffff); }
@@ -25,8 +28,9 @@ class Chunk {
 }
 
 class World {
-  constructor(seed, mods) {
+  constructor(seed, mods, gen) {
     this.seed = seed >>> 0;
+    this.gen = gen || 1;
     const s = this.seed;
     this.nCont = new SimplexNoise(s);
     this.nDetail = new SimplexNoise(s + 1);
@@ -37,6 +41,11 @@ class World {
     this.nCave2 = new SimplexNoise(s + 6);
     this.nCave3 = new SimplexNoise(s + 7);
     this.nMisc = new SimplexNoise(s + 8);
+    this.nHeat = new SimplexNoise(s + 9);    // gen 2: hot and dry where high (deserts)
+    this.nDune = new SimplexNoise(s + 10);   // gen 2: dune ridges
+    this.nCave4 = new SimplexNoise(s + 11);  // gen 2: a second, finer tunnel network
+    this.nCave5 = new SimplexNoise(s + 12);
+    this.nPillar = new SimplexNoise(s + 13); // gen 2: stone pillars left standing in big caverns
     this.chunks = new Map();
     this.mods = mods || new Map();   // "cx,cz" -> Map(idx -> id)
     this.urgent = new Set();         // chunks to remesh ASAP
@@ -45,6 +54,9 @@ class World {
     this.nether = new NetherGen(this);
     this.end = new EndGen(this);
     this.strongholds = new StrongholdGen(this);
+    this.caves = new CaveCarver(this);
+    this.mineshafts = new MineshaftGen(this);
+    this.deserts = new DesertGen(this);
   }
 
   getChunk(cx, cz) {
@@ -156,8 +168,16 @@ class World {
     const riv = Math.abs(fbm2(this.nRiver, x / 540, z / 540, 3));
     const land = smoothstep(-0.3, -0.06, cont);
     const oceanH = SEA - 9 - clamp((-cont - 0.3) * 45, 0, 18) + detail * 3;
-    const mount = smoothstep(0.08, 0.55, ero);
-    const landH = SEA + 3 + Math.max(0, cont + 0.06) * 20 + detail * (5 + mount * 7) + mount * (12 + ridgeN * ridgeN * 40);
+    let mount = smoothstep(0.08, 0.55, ero);
+    // deserts: the mountains sink into wide sandy plains with long low dunes
+    const desert = this.desertAt(x, z);
+    let dune = 0;
+    if (desert > 0) {
+      mount *= 1 - 0.8 * desert;
+      const d = 1 - Math.abs(this.nDune.noise2D(x / 64, z / 26));
+      dune = desert * d * d * 5;
+    }
+    const landH = SEA + 3 + Math.max(0, cont + 0.06) * 20 + detail * (5 + mount * 7) + mount * (12 + ridgeN * ridgeN * 40) + dune;
     let h = oceanH + (landH - oceanH) * land;
     const rv = (1 - smoothstep(0.014, 0.065, riv)) * smoothstep(0.2, 0.6, land);
     if (rv > 0) {
@@ -165,7 +185,29 @@ class World {
       if (h > target) h = h + (target - h) * Math.min(1, rv * 1.3);
     }
     const forest = fbm2(this.nForest, x / 220, z / 220, 2);
-    return { h: Math.floor(h), river: rv, forest, mount, land };
+    return { h: Math.floor(h), river: rv, forest, mount, land, desert };
+  }
+
+  // how much of a desert column (x, z) is: 0 none, 1 deep in a desert (gen 2 worlds only)
+  desertAt(x, z) {
+    if (this.gen < 2) return 0;
+    const heat = fbm2(this.nHeat, x / 1100, z / 1100, 3);
+    return smoothstep(0.25, 0.35, heat);   // (about a sixth of the land)
+  }
+
+  // no rain or snow falls here
+  isDry(x, z) { return this.gen >= 2 && hasWeather(x) && this.desertAt(x, z) > 0.5; }
+
+  // does a body (feet at y, half width hw, height h) touch a cactus? (a cactus is a little narrower than its cell)
+  touchesCactus(x, y, z, hw, h) {
+    const e = hw + 0.07;
+    for (let by = Math.floor(y - 0.05); by <= Math.floor(y + h - 0.01); by++)
+      for (let bz = Math.floor(z - e); bz <= Math.floor(z + e); bz++)
+        for (let bx = Math.floor(x - e); bx <= Math.floor(x + e); bx++) {
+          const b = this.getBlock(bx, by, bz);
+          if (b > 0 && BLOCKS[b].cactus) return true;
+        }
+    return false;
   }
 
   biomeName(x, z) {
@@ -174,6 +216,10 @@ class World {
     const c = this.columnInfo(x, z);
     if (c.h < SEA - 1) return c.river > 0.3 ? '강' : '바다';
     if (c.h <= SEA + 1) return '해변';
+    if (c.desert > 0.5) {
+      const extra = this.villages.at(x, z) ? ' (마을)' : this.deserts.templeAt(x, z) ? ' (사막 신전)' : '';
+      return '사막' + extra;
+    }
     if (c.h > 94) return '설산';
     if (c.mount > 0.45) return '산';
     if (c.forest > 0.12) return '숲';
@@ -200,12 +246,16 @@ class World {
       heights[z * 16 + x] = h; infos[z * 16 + x] = info;
       if (h > maxY) maxY = h;
       const misc = this.nMisc.noise2D(wx / 24, wz / 24);
-      const dirtDepth = 3 + ((hash3i(this.seed, wx, 1, wz) & 3) === 0 ? 1 : 0);
+      // a desert's sand lies deeper, on a thicker bed of sandstone (its edge frays a little)
+      const desert = info.desert > 0.5 + misc * 0.06;
+      const dirtDepth = 3 + ((hash3i(this.seed, wx, 1, wz) & 3) === 0 ? 1 : 0) + (desert ? 2 : 0);
+      const stoneBed = desert ? 4 : 2;
       let top, filler;
       if (h < SEA - 1) {
         top = misc > 0.45 ? B.GRAVEL : (misc < -0.55 && h > SEA - 8 ? B.CLAY : B.SAND);
         filler = top === B.CLAY ? B.CLAY : B.SAND;
       } else if (h <= SEA + 1) { top = B.SAND; filler = B.SAND; }
+      else if (desert) { top = B.SAND; filler = B.SAND; }
       else if (h > 93 + misc * 4) { top = B.SNOW; filler = B.STONE; }
       else if (h > 82 && misc > 0.15 && info.mount > 0.5) { top = B.STONE; filler = B.STONE; }
       else if (info.river > 0.5 && h <= SEA + 3) { top = B.SAND; filler = B.SAND; }
@@ -217,15 +267,16 @@ class World {
         else if (y <= 2 && rng() < (y === 1 ? 0.6 : 0.3)) id = B.BEDROCK;
         else if (y === h) id = top;
         else if (y > h - dirtDepth) id = filler;
-        else if (filler === B.SAND && y > h - dirtDepth - 2) id = B.SANDSTONE;
+        else if (filler === B.SAND && y > h - dirtDepth - stoneBed) id = B.SANDSTONE;
         else id = B.STONE;
         b[bidx(x, y, z)] = id;
       }
       for (let y = h + 1; y <= SEA; y++) b[bidx(x, y, z)] = B.WATER;
     }
 
-    // --- caves (noise sampled on a coarse grid, trilinear interpolated) ---
+    // --- caves (noise sampled on a coarse grid, trilinear interpolated; gen 2 adds winding tunnels and canyons) ---
     this.carveCaves(chunk, heights, infos);
+    if (this.gen >= 2) this.caves.carve(chunk, heights, infos);
 
     // --- ores & underground blobs ---
     const vein = (id, count, size, ymin, ymax, replace) => {
@@ -251,6 +302,8 @@ class World {
     const rng2 = mulberry32(hash3i(this.seed, chunk.cx, 9173, chunk.cz));
     this.extraOres(chunk, infos, rng2);
     this.placeDungeon(chunk, heights, rng2);
+    // --- abandoned mines (gen 2) ---
+    if (this.gen >= 2) this.mineshafts.build(chunk, heights);
 
     // --- trees (none where a village stands) ---
     const villages = this.villages.near(chunk.cx, chunk.cz);
@@ -296,6 +349,11 @@ class World {
       if (id) b[bidx(x, h + 1, z)] = id;
     }
     this.placeSugarCane(chunk, heights, rng2);
+    // --- cacti, dead bushes, desert wells and temples (gen 2) ---
+    if (this.gen >= 2) {
+      const top = this.deserts.decorate(chunk, heights, infos, villages.length > 0);
+      if (top > maxY) maxY = top;
+    }
 
     // --- villages ---
     if (villages.length) {
@@ -402,11 +460,14 @@ class World {
     }
   }
 
+  // gen 2: wider tunnels, a second network of thin twisting ones, and bigger caverns (reaching higher up) with
+  // pillars of stone left standing in them
   carveCaves(chunk, heights, infos) {
-    const b = chunk.blocks;
+    const b = chunk.blocks, g2 = this.gen >= 2;
     const bx = chunk.cx * CS, bz = chunk.cz * CS;
     const GX = 5, GY = 33; // samples at x,z = 0,4,8,12,16 ; y = 0,4,...,128
     const n1 = new Float32Array(GX * GX * GY), n2 = new Float32Array(GX * GX * GY), n3 = new Float32Array(GX * GX * GY);
+    const n4 = g2 ? new Float32Array(GX * GX * GY) : null, n5 = g2 ? new Float32Array(GX * GX * GY) : null;
     let maxH = 0;
     for (let i = 0; i < 256; i++) if (heights[i] > maxH) maxH = heights[i];
     const gyMax = Math.min(GY - 1, Math.ceil(maxH / 4) + 1);
@@ -416,6 +477,10 @@ class World {
       n1[k] = this.nCave1.noise3D(wx / 48, wy / 30, wz / 48);
       n2[k] = this.nCave2.noise3D(wx / 48, wy / 30, wz / 48);
       n3[k] = this.nCave3.noise3D(wx / 80, wy / 44, wz / 80);
+      if (g2) {
+        n4[k] = this.nCave4.noise3D(wx / 30, wy / 20, wz / 30);
+        n5[k] = this.nCave5.noise3D(wx / 30, wy / 20, wz / 30);
+      }
     }
     const sample = (arr, x, y, z) => {
       const gx = x >> 2, gy = y >> 2, gz = z >> 2;
@@ -440,8 +505,17 @@ class World {
         const cur = b[k];
         if (cur === B.BEDROCK || cur === B.WATER) continue;
         const a = sample(n1, x, y, z), c = sample(n2, x, y, z);
-        let carve = a * a + c * c < 0.0045 * (y < 20 ? 1.6 : 1);
-        if (!carve && y < 44) {
+        let carve = a * a + c * c < (g2 ? 0.0048 : 0.0045) * (y < 20 ? 1.6 : 1);
+        if (g2) {
+          if (!carve && y < h - 5) {
+            const e = sample(n4, x, y, z), f = sample(n5, x, y, z);
+            carve = e * e + f * f < 0.0016;
+          }
+          if (!carve && y < 52) {
+            const d = sample(n3, x, y, z);
+            carve = d > 0.59 - (52 - y) * 0.0024 && this.nPillar.noise3D((bx + x) / 10, y / 40, (bz + z) / 10) < 0.52;
+          }
+        } else if (!carve && y < 44) {
           const d = sample(n3, x, y, z);
           carve = d > 0.6 - (44 - y) * 0.002;
         }
