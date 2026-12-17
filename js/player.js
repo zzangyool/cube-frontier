@@ -268,6 +268,14 @@ class Player {
     this.updateStats(dt);
   }
 
+  // sitting in a minecart or a boat: the vehicle carries the body (no walking, no falling); health, hunger, air and
+  // burning go on as usual
+  ride(dt) {
+    this.updateEnv();
+    this.flying = false; this.sprinting = false; this.onGround = false; this.collidedH = false; this.fallPeak = null;
+    this.updateStats(dt);
+  }
+
   addExhaustion(v) { if (this.game.mode === 'survival') this.exhaustion += v; }
 
   updateStats(dt) {
@@ -409,8 +417,10 @@ class Player {
   }
 
   toJSON() {
+    // (saved while riding: where they'd get off, so they don't come back inside the floor under the seat)
+    const g = this.game, at = g.riding && g.vehicles ? g.vehicles.dismountSpot(g.riding) : this.pos;
     return {
-      x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch,
+      x: at.x, y: at.y, z: at.z, yaw: this.yaw, pitch: this.pitch,
       health: this.health, hunger: this.hunger, saturation: this.saturation, exhaustion: this.exhaustion,
       air: this.air, flying: this.flying, spawn: [this.spawn.x, this.spawn.y, this.spawn.z], effects: this.effects,
       xp: [this.xpLevel, Math.round(this.xpProgress * 1000) / 1000, this.xpTotal], eseed: this.enchSeed, bed: this.bed, fire: this.fire > 0 ? this.fire : undefined,

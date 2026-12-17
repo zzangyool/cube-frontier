@@ -669,35 +669,135 @@ class UI {
       '..abbccccbbbba..', '..abbbbbbbbbba..', '..abbbbbbbbbba..', '..abbbbbbbbbba..', '..abbbbbbbbbba..', '..adwwwwwwwwwa..', '..aaaaaaaaaaaa..',
       '................', '................', '................'], { a: [30, 60, 20], b: [70, 150, 50], c: [200, 230, 150], d: [40, 80, 30], w: [236, 232, 210] }).toDataURL();
     const scr = $('screen-inventory');
+    // (in touch mode mouse events are only the browser's copies of taps: the touch handling below does those)
     scr.addEventListener('mousemove', e => {
+      if (this.g.touch.on) return;
       const cs = $('cursor-stack');
       cs.style.left = e.clientX + 'px'; cs.style.top = e.clientY + 'px';
       const tt = $('tooltip');
       tt.style.left = (e.clientX + 16) + 'px'; tt.style.top = (e.clientY - 10) + 'px';
     });
     scr.addEventListener('mousedown', e => {
-      if (e.target.tagName === 'INPUT') return;
-      const slot = e.target.closest('[data-slot]');
-      const cr = e.target.closest('[data-cid]');
-      const bk = e.target.closest('[data-book]');
-      const eo = e.target.closest('[data-eopt]'), tr = e.target.closest('[data-trade]');
-      if (eo) { e.preventDefault(); this.onEnchantClick(+eo.dataset.eopt); }
-      else if (tr) { e.preventDefault(); this.g.doTrade(+tr.dataset.trade, e.shiftKey ? 64 : 1); }
-      else if (slot) { e.preventDefault(); this.onSlotClick(slot.dataset.slot, e.button, e.shiftKey); }
-      else if (cr) { e.preventDefault(); this.onCreativeClick(+cr.dataset.cid, e.button, e.shiftKey); }
-      else if (bk) { e.preventDefault(); this.onBookClick(+bk.dataset.book, e.shiftKey); }
-      else if (e.target.closest('#book-btn')) { e.preventDefault(); Sound.click(); this.bookOpen = !this.bookOpen; this.renderBook(); }
-      else if (e.target.id === 'inv-trash') { e.preventDefault(); if (this.cursor) { this.cursor = null; Sound.click(); this.renderCursor(); } }
-      else if (e.target === scr && this.cursor) {
-        // click outside the window: throw the held stack
-        this.g.throwItem(this.cursor); this.cursor = null; this.renderCursor();
-      }
+      if (e.target.tagName === 'INPUT' || this.g.touch.on) return;
+      if (this.invClick(e.target, e.button, e.shiftKey)) e.preventDefault();
     });
     scr.addEventListener('contextmenu', e => e.preventDefault());
-    scr.addEventListener('mouseover', e => this.showTooltip(e));
+    scr.addEventListener('mouseover', e => { if (!this.g.touch.on) this.showTooltip(e); });
+    this.bindInventoryTouch(scr);
+    window.addEventListener('resize', () => this.fitInventory());
     $('creative-search').addEventListener('input', () => this.renderCreative());
     $('book-search').addEventListener('input', () => this.renderBook());
     $('book-craftable').addEventListener('change', e => { this.bookCraftable = e.target.checked; this.renderBook(); });
+  }
+
+  // a click (button 0 left, 2 right) on something in the inventory screen; false: nothing there to click
+  invClick(t, button, shift) {
+    const scr = $('screen-inventory');
+    const slot = t.closest('[data-slot]');
+    const cr = t.closest('[data-cid]');
+    const bk = t.closest('[data-book]');
+    const eo = t.closest('[data-eopt]'), tr = t.closest('[data-trade]');
+    if (eo) this.onEnchantClick(+eo.dataset.eopt);
+    else if (tr) this.g.doTrade(+tr.dataset.trade, shift ? 64 : 1);
+    else if (slot) this.onSlotClick(slot.dataset.slot, button, shift);
+    else if (cr) this.onCreativeClick(+cr.dataset.cid, button, shift);
+    else if (bk) this.onBookClick(+bk.dataset.book, shift);
+    else if (t.closest('#book-btn')) { Sound.click(); this.bookOpen = !this.bookOpen; this.renderBook(); this.fitInventory(); }
+    else if (t.id === 'inv-trash') { if (this.cursor) { this.cursor = null; Sound.click(); this.renderCursor(); } }
+    else if (t.closest('#inv-close')) { Sound.click(); this.g.closeInventory(); }
+    else if (t === scr && this.cursor) {
+      // click outside the window: throw the held stack
+      this.g.throwItem(this.cursor); this.cursor = null; this.renderCursor();
+    } else return false;
+    return true;
+  }
+
+  // ----- the inventory by touch -----
+  // A tap clicks (when the finger lifts), holding still on a slot clicks with the right button (half a stack / one item),
+  // and dragging a stack out of a slot picks it up and puts it down in the slot where the finger lifts.
+  // Shift on the keyboard with a tap: quick move. Lists (all items, recipes, trades) scroll by swiping.
+  bindInventoryTouch(scr) {
+    const HIT = '[data-slot],[data-cid],[data-book],[data-eopt],[data-trade],#book-btn,#inv-trash,#inv-close';
+    const HOLD_MS = 450, MOVE = 10;
+    const at = (e, sel) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.closest(sel); };
+    const slotAt = e => at(e, '[data-slot]');
+    const stackIn = el => el.dataset.cid !== undefined || (el.dataset.slot === 'o' ? this.craftResultStack() : this.slotGet(el.dataset.slot));
+    this.tp = null;
+    scr.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' || e.target.tagName === 'INPUT' || this.tp) return;
+      e.preventDefault();
+      const el = e.target.closest(HIT) || (e.target === scr ? scr : null);
+      const src = el && (el.dataset.slot !== undefined || el.dataset.cid !== undefined) ? el : null;   // can be held or dragged from
+      const tp = this.tp = { id: e.pointerId, x0: e.clientX, y0: e.clientY, el, src, shift: e.shiftKey, moved: false, held: false, drag: false };
+      if (src) tp.timer = setTimeout(() => {
+        if (this.tp !== tp || tp.moved || this.g.state !== 'inventory') return;
+        tp.held = true;
+        this.invClick(src, 2, false);
+        if (navigator.vibrate) navigator.vibrate(12);
+      }, HOLD_MS);
+      this.touchPoint(e.clientX, e.clientY);
+      this.touchTip(e.target, e.clientX, e.clientY);
+    });
+    window.addEventListener('pointermove', e => {
+      const tp = this.tp;
+      if (!tp || e.pointerId !== tp.id) return;
+      this.touchPoint(e.clientX, e.clientY);
+      if (!tp.moved && Math.hypot(e.clientX - tp.x0, e.clientY - tp.y0) > MOVE) {
+        tp.moved = true;
+        clearTimeout(tp.timer);
+        $('tooltip').classList.add('hidden');
+      }
+      // dragged out of its slot: pick the stack up (in the item list only sideways: up and down scrolls it)
+      const sideways = Math.abs(e.clientX - tp.x0) > Math.abs(e.clientY - tp.y0);
+      if (tp.moved && tp.src && !tp.drag && !tp.held && !this.cursor && at(e, '[data-slot],[data-cid]') !== tp.src &&
+        (tp.src.dataset.cid === undefined || sideways) && stackIn(tp.src) && this.g.state === 'inventory') {
+        tp.drag = true;
+        this.invClick(tp.src, 0, false);
+      }
+    });
+    const end = (e, cancel) => {
+      const tp = this.tp;
+      if (!tp || e.pointerId !== tp.id) return;
+      this.tp = null;
+      clearTimeout(tp.timer);
+      clearTimeout(this.tipTimer);
+      this.tipTimer = setTimeout(() => { if (!this.tp) $('tooltip').classList.add('hidden'); }, 1200);
+      if (cancel || this.g.state !== 'inventory') return;   // cancelled: the list scrolled
+      if (!tp.moved) { if (!tp.held && tp.el) this.invClick(tp.el, 0, tp.shift || e.shiftKey || this.g.touch.shift); return; }
+      // lifted after a drag: put the stack down here
+      const over = slotAt(e);
+      if (over && this.cursor && (tp.drag || over !== tp.src)) this.invClick(over, 0, false);
+    };
+    window.addEventListener('pointerup', e => end(e, false));
+    window.addEventListener('pointercancel', e => end(e, true));
+  }
+
+  // the held stack floats just above the finger, where it can be seen
+  touchPoint(x, y) {
+    const cs = $('cursor-stack');
+    cs.style.left = x + 'px'; cs.style.top = (y - 44) + 'px';
+  }
+
+  // what is under the finger, above it (kept on screen)
+  touchTip(target, x, y) {
+    clearTimeout(this.tipTimer);
+    const tt = $('tooltip');
+    this.showTooltip({ target });
+    if (tt.classList.contains('hidden')) return;
+    const w = tt.offsetWidth, h = tt.offsetHeight;
+    let top = y - h - 74;
+    if (top < 4) top = y + 36;
+    tt.style.left = clamp(x - w / 2, 4, Math.max(4, window.innerWidth - w - 4)) + 'px';
+    tt.style.top = top + 'px';
+  }
+
+  // shrink the inventory to fit a narrow screen (a tablet held upright), so no part of it is out of reach
+  fitInventory() {
+    const scr = $('screen-inventory'), wrap = scr.querySelector('.inv-wrap');
+    if (!wrap || scr.classList.contains('hidden')) return;
+    wrap.style.zoom = '';
+    const s = Math.min(1, (window.innerWidth - 12) / wrap.offsetWidth, (window.innerHeight - 12) / wrap.offsetHeight);
+    if (s < 0.99) wrap.style.zoom = Math.max(0.5, s).toFixed(3);
   }
 
   showTooltip(e) {
@@ -767,7 +867,10 @@ class UI {
       if (id === B.SUGAR_CANE) extra = '물가의 모래·흙·잔디에 심기 · 종이 재료';
       if (id === B.CACTUS) extra = '모래 위에 심기 (옆에 블록이 없어야 함) · 닿으면 따끔';
       if (id === B.DEAD_BUSH) extra = '모래 위에 심기 · 부수면 막대기가 나오기도 함';
-      if (id === B.RAIL) extra = '바라보는 방향으로 놓입니다 · 폐광에서 발견';
+      if (id === B.RAIL) extra = '옆의 레일과 저절로 이어짐 (곡선·경사) · 마인카트가 달리는 길';
+      if (id === B.POWERED_RAIL) extra = '지나가는 마인카트를 빠르게 밀어 줌 · 우클릭: 켜기/끄기 (꺼지면 브레이크)';
+      if (id === I.MINECART) extra = '레일에 우클릭: 놓기 · 우클릭: 타기 · W: 출발 · Shift: 내리기';
+      if (id === I.BOAT) extra = '물에 우클릭: 놓기 · 우클릭: 타기 · W/S: 노 젓기 · A/D: 방향 · Shift: 내리기';
       if (id === B.SANDSTONE_STAIRS) extra = '바라보는 방향으로 올라가게 놓입니다';
       if (id === I.LAPIS) extra = '마법 부여에 사용';
       if (id === I.EMERALD) extra = '주민과 거래할 때 쓰는 화폐';
@@ -817,6 +920,7 @@ class UI {
     this.renderContainer();
     this.renderBook();
     this.renderCursor();
+    this.fitInventory();
   }
 
   closeInventory() {

@@ -286,6 +286,9 @@ function meshChunk(world, chunk) {
           }
         } else if (rt === R_FIRE) {
           emitFire(geoOpaque, lx, y, lz, i, B_FACES[b][0]);
+        } else if (rt === R_RAIL) {
+          const r = BLOCKS[b].rail;
+          emitRail(geoOpaque, lx, y, lz, i, B_FACES[b][2], r.rot, r.up);
         }
       }
     }
@@ -457,6 +460,27 @@ function emitFire(out, x, y, z, i, tile) {
     out.vert(x + q[1][0], y + q[1][1], z + q[1][2], u1, v0, s, bl, EMISSIVE);
     out.vert(x + q[2][0], y + q[2][1], z + q[2][2], u1, v1, s, bl, EMISSIVE);
     out.vert(x + q[3][0], y + q[3][1], z + q[3][2], u0, v1, s, bl, EMISSIVE);
+    out.quadIdx(false);
+  }
+}
+
+// a rail: one sheet 1 px above the floor of the cell, the tile turned so its top points to side `rot` (a facing); a
+// slope's sheet rises to the top of the cell on side `up`. Seen from below too (a slope's underside).
+function emitRail(out, x, y, z, i, tile, rot, up) {
+  const t = tileUV(tile), s = rSky[i] / 15, bl = rBlk[i] / 15, du = t.u1 - t.u0, h = 1 / 16;
+  const corners = [[0, 1], [1, 1], [1, 0], [0, 0]];   // (x, z), anticlockwise seen from above
+  const high = (cx, cz) => (up === 0 ? cz === 0 : up === 1 ? cx === 1 : up === 2 ? cz === 1 : up === 3 ? cx === 0 : false);
+  const sh = up >= 0 ? 0.92 : 1;
+  out.ensure(8);
+  for (const back of [false, true]) {
+    if (back && up < 0) break;
+    for (let k = 0; k < 4; k++) {
+      const [cx, cz] = corners[back ? 3 - k : k];
+      // tile coordinates: with rot 0 the tile's top is north (-Z) and its right east (+X), as on a block's top
+      const qx = rot === 0 ? cx : rot === 1 ? cz : rot === 2 ? 1 - cx : 1 - cz;
+      const qz = rot === 0 ? cz : rot === 1 ? 1 - cx : rot === 2 ? 1 - cz : cx;
+      out.vert(x + cx, y + h + (high(cx, cz) ? 1 : 0), z + cz, t.u0 + UV_EPS + qx * (du - 2 * UV_EPS), t.v0 + UV_EPS + (1 - qz) * (du - 2 * UV_EPS), s, bl, back ? 0.6 : sh);
+    }
     out.quadIdx(false);
   }
 }

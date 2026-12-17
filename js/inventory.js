@@ -219,6 +219,10 @@ function initRecipes() {
   shaped(B.CHISELED_SANDSTONE, 1, ['#', '#'], { '#': [B.SANDSTONE, B.CUT_SANDSTONE] });
   shaped(B.SANDSTONE_STAIRS, 4, ['#..', '##.', '###'], { '#': [B.SANDSTONE, B.CUT_SANDSTONE, B.CHISELED_SANDSTONE] });
   shaped(B.RAIL, 16, ['I.I', 'ISI', 'I.I'], { I: I.IRON_INGOT, S: I.STICK });
+  // (the original's powered rail also needs redstone, which this world doesn't have)
+  shaped(B.POWERED_RAIL, 6, ['G.G', 'GSG', 'G.G'], { G: I.GOLD_INGOT, S: I.STICK });
+  shaped(I.MINECART, 1, ['I.I', 'III'], { I: I.IRON_INGOT });
+  shaped(I.BOAT, 1, ['P.P', 'PPP'], { P: B.PLANKS });
 }
 
 const keyIds = v => (Array.isArray(v) ? v : [v]);

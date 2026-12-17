@@ -2,8 +2,8 @@
 // ===== Abandoned mines (gen 2 worlds) =====
 // Deep underground, a dirt-floored hall with tunnels leading off it in every direction: three-wide corridors held up
 // by wooden frames, crossings where they split, sloping stretches that climb or drop, plank bridges where a corridor
-// crosses a cave, old rails, cobwebs, now and then a chest, and here and there a spider nest. The plan depends only
-// on the world seed, so each chunk builds its own part of a mine.
+// crosses a cave, old rails, torches left on the walls, cobwebs, now and then a chest, and here and there a spider
+// nest. The plan depends only on the world seed, so each chunk builds its own part of a mine.
 
 const MS_REGION = 128;   // at most one mine per 128 x 128 block region
 const MS_CHANCE = 0.42;
@@ -142,7 +142,7 @@ class MineshaftGen {
     const c = rng();
     if (c < 0.28) p.chest = { t: 1 + 4 * Math.floor(rng() * (L / 4)) + (rng() < 0.5 ? 0 : 2), side: rng() < 0.5 ? -1 : 1 };
     else if (c < 0.36 && e.depth >= 2) p.nest = 1 + Math.floor(rng() * (L - 2));
-    p.torches = rng() < 0.3;
+    p.torches = rng() < 0.6;
     M.pieces.push(p);
     // on ahead, and now and then off to a side between two frames
     const ahead = { x: e.x + dx * L, y: e.y, z: e.z + dz * L, dir: e.dir, depth: e.depth + 1, parent: p };
@@ -188,12 +188,12 @@ class MineshaftGen {
     for (const M of this.near(X0, Z0, X0 + 15, Z0 + 15)) {
       for (const p of M.pieces) {
         if (p.x1 + 1 < X0 || p.x0 - 1 > X0 + 15 || p.z1 + 1 < Z0 || p.z0 - 1 > Z0 + 15) continue;
-        this.buildPiece(chunk, heights, p);
+        this.buildPiece(chunk, heights, p, M);
       }
     }
   }
 
-  buildPiece(chunk, heights, p) {
+  buildPiece(chunk, heights, p, M) {
     const b = chunk.blocks, X0 = chunk.cx * CS, Z0 = chunk.cz * CS, seed = this.seed;
     const inC = (x, z) => x >= X0 && x < X0 + 16 && z >= Z0 && z < Z0 + 16;
     const get = (x, y, z) => (inC(x, z) && y >= 0 && y < CH ? b[bidx(x - X0, y, z - Z0)] : -1);
@@ -217,6 +217,15 @@ class MineshaftGen {
       if (f >= 0 && (!B_SOLID[f] || B_LIQ[f]) && f !== B.BEDROCK) put(x, y, z, B.PLANKS);
     };
     const hr = (x, y, z, salt) => (hash3i(seed, x * 7 + salt, y, z) % 1000) / 1000;
+    // a torch at (x, y, z) on the wall cell (wx, y, wz) behind it, facing f (towards the wall). Where that wall isn't
+    // solid (a cave), a board is nailed up for it; never where another part of the mine runs. (Each cell is decided by
+    // the chunk it's in, from the plan alone, so a torch and its wall agree across chunk borders.)
+    const wallTorch = (x, y, z, wx, wz, f) => {
+      if (M.pieces.some(q => q !== p && wx >= q.x0 && wx <= q.x1 && wz >= q.z0 && wz <= q.z1 && y >= q.y0 - 1 && y <= q.y1 + 1)) return;
+      const wb = get(wx, y, wz);
+      if (wb >= 0 && !(wb > 0 && B_OPAQUE[wb])) put(wx, y, wz, B.PLANKS);
+      if (get(x, y, z) === B.AIR) put(x, y, z, B.WALL_TORCH + f);
+    };
 
     if (p.kind === 'hall') {
       for (let z = p.z0; z <= p.z1; z++) for (let x = p.x0; x <= p.x1; x++) {
@@ -225,6 +234,13 @@ class MineshaftGen {
         for (let y = p.y0; y <= p.y1 - (edge ? 1 : 0); y++) air(x, y, z);
         const f = get(x, p.y0 - 1, z);
         if (f !== B.BEDROCK) put(x, p.y0 - 1, z, B.DIRT);
+      }
+      // torches in the middle of some of its walls
+      const mx = (p.x0 + p.x1) >> 1, mz = (p.z0 + p.z1) >> 1;
+      for (let f = 0; f < 4; f++) {
+        if (hr(p.x0 + f, p.y0, p.z0, 11) >= 0.65) continue;
+        const x = f === 1 ? p.x1 : f === 3 ? p.x0 : mx, z = f === 2 ? p.z1 : f === 0 ? p.z0 : mz;
+        wallTorch(x, p.y0 + 1, z, x + FACE_DIRS[f][0], z + FACE_DIRS[f][1], f);
       }
       return;
     }
@@ -271,14 +287,14 @@ class MineshaftGen {
           put(x, y0, z, B.FENCE); put(x, y0 + 1, z, B.FENCE);
         }
         for (let w = -1; w <= 1; w++) { const [x, z] = at(t, w); put(x, y0 + 2, z, B.PLANKS); }
-        // now and then a torch beside the frame, on the wall
-        const [mx, mz] = at(t, 0);
-        if (p.torches && hr(mx, y0, mz, 3) < 0.35) {
-          const side = hr(mx, y0, mz, 4) < 0.5 ? -1 : 1, [x, z] = at(t + 1, side), [wx, wz] = at(t + 1, side * 2);
-          const wb = get(wx, y0 + 1, wz);
-          if (t + 1 < p.L && wb > 0 && B_OPAQUE[wb] && get(x, y0 + 1, z) === B.AIR) put(x, y0 + 1, z, B.WALL_TORCH + (side > 0 ? (p.dir + 1) & 3 : (p.dir + 3) & 3));
-        }
       }
+    }
+    // now and then a torch on the wall just past a frame (not where spiders nest: they like it dark)
+    if (p.torches && p.nest === undefined) for (let t = 2; t + 1 < p.L; t += 4) {
+      const [mx, mz] = at(t, 0);
+      if (hr(mx, y0, mz, 3) >= 0.4) continue;
+      const side = hr(mx, y0, mz, 4) < 0.5 ? -1 : 1, [x, z] = at(t + 1, side), [wx, wz] = at(t + 1, side * 2);
+      wallTorch(x, y0 + 1, z, wx, wz, side > 0 ? (p.dir + 1) & 3 : (p.dir + 3) & 3);
     }
     // rails down the middle, with gaps where they've rotted away or been taken
     if (p.rails) for (let t = 0; t < p.L; t++) {

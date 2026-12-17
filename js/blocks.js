@@ -41,6 +41,10 @@ const B = {
   SANDSTONE_STAIRS: 184,                                       // + facing 0..3
   RAIL: 188,                                                   // + axis (0: runs along Z, 1: along X)
   MUMMY_SPAWNER: 190,
+  // more rail shapes, and rails that speed carts up
+  RAIL_SLOPE: 191,                                             // + facing 0..3: rises towards that side
+  RAIL_CURVE: 195,                                             // + 0..3: joins facing c and c + 1 (N-E, E-S, S-W, W-N)
+  POWERED_RAIL: 199,                                           // + shape 0..5 (along Z, along X, rising towards facing 0..3) + 6 when off
 };
 const SPAWNER_MOBS = ['zombie', 'skeleton', 'spider'];
 // facing: 0 = -Z (north), 1 = +X (east), 2 = +Z (south), 3 = -X (west)
@@ -79,6 +83,7 @@ const I = {
   NETHER_BRICK: 382, QUARTZ: 383, GLOWSTONE_DUST: 384, GOLD_NUGGET: 385, BLAZE_ROD: 386, BLAZE_POWDER: 387,
   GHAST_TEAR: 388, MAGMA_CREAM: 389, NETHER_WART: 390, FIRE_CHARGE: 391,
   ENDER_PEARL: 392, ENDER_EYE: 393, END_CRYSTAL: 394, CHORUS_FRUIT: 395, DRAGON_BREATH: 396,
+  MINECART: 397, BOAT: 398,
 };
 
 // armour: points per piece and durability multiplier follow the original game
@@ -115,6 +120,7 @@ const R_CROP = 5, R_FENCE = 6, R_STAIRS = 7, R_DOOR = 8, R_SLAB = 9, R_WTORCH = 
 const R_BOX = 11, R_BED = 12;   // a box smaller than the cell (chest, enchanting table) / a bed half
 const R_PORTAL = 13, R_FIRE = 14; // a portal's glowing pane (axis 0, 1: upright; 2: a flat X더 포탈; 3: a whole gateway cube) / flames
 const R_PANE = 15, R_CHORUS = 16;   // iron bars (a thin pane joining its neighbours) / a chorus plant (a stem joining in all six directions)
+const R_RAIL = 17;                  // a rail: a flat sheet just above the floor (tilted on a slope)
 
 const BLOCKS = [];
 const ITEMS = {};
@@ -1039,6 +1045,36 @@ PAINT.rail = (t, rng, alongX) => {
   }
 };
 
+// a rail bending from the tile's top edge (north) round to its right edge (east): the bars and ties follow a quarter
+// circle about the top right corner
+PAINT.railCorner = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    t.set(x, y, [0, 0, 0], 0);
+    const cx = x + 0.5, cy = y + 0.5, d = Math.hypot(16 - cx, cy), a = Math.atan2(cy, 16 - cx);
+    if (d < 1.6 || d > 14.6) continue;
+    const k = (a / (Math.PI / 2)) * 4.6;   // ties across the track every so often
+    const kf = k - Math.floor(k);
+    if (kf > 0.2 && kf < 0.62) t.set(x, y, vary([116, 84, 50], (kf < 0.4 ? 1.08 : 0.86) + (rng() * 2 - 1) * 0.05));
+  }
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const d = Math.hypot(15.5 - x, y + 0.5);
+    for (const r of [3, 13]) {
+      if (d >= r - 0.5 && d < r + 0.5) t.set(x, y, [168, 168, 174]);
+      else if (d >= r + 0.5 && d < r + 1.4) t.set(x, y, [118, 118, 124]);
+    }
+  }
+};
+// a rail that speeds carts up: gold bars, dark ties, and a line down the middle that glows red while it's switched on
+PAINT.poweredRail = (t, rng, on) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, [0, 0, 0], 0);
+  for (let y = 0; y < 16; y++) {
+    if (y % 4 === 1 || y % 4 === 2) for (let x = 1; x < 15; x++) t.set(x, y, vary([84, 60, 38], (y % 4 === 1 ? 1.08 : 0.86) + (rng() * 2 - 1) * 0.05));
+    t.set(2, y, [252, 222, 90]); t.set(3, y, [190, 146, 34]); t.set(12, y, [252, 222, 90]); t.set(13, y, [190, 146, 34]);
+    const c = on ? (y % 2 ? [236, 52, 30] : [255, 104, 64]) : (y % 2 ? [88, 30, 26] : [110, 40, 34]);
+    if (y % 4 !== 0) { t.set(7, y, c); t.set(8, y, vary(c, 0.8)); }
+  }
+};
+
 function addTile(name, painter, animated) {
   const idx = Tex.count++;
   Tex.names[name] = idx;
@@ -1177,6 +1213,9 @@ function buildAtlas() {
   addTile('chiseled_sandstone', PAINT.chiseledSandstone);
   addTile('rail_z', (t, r) => PAINT.rail(t, r, false));
   addTile('rail_x', (t, r) => PAINT.rail(t, r, true));
+  addTile('rail_corner', PAINT.railCorner);
+  addTile('powered_rail_on', (t, r) => PAINT.poweredRail(t, r, true));
+  addTile('powered_rail_off', (t, r) => PAINT.poweredRail(t, r, false));
 
   const c = document.createElement('canvas');
   c.width = c.height = ATLAS_PX;
@@ -1437,12 +1476,28 @@ function initRegistry() {
   for (let f = 0; f < 4; f++) {
     defBlock(B.SANDSTONE_STAIRS + f, '사암 계단', Object.assign({ tiles: { top: 'sandstone_top', bottom: 'sandstone_top', side: 'sandstone_side' }, render: R_STAIRS, opaque: false, hardness: 0.8, facing: f, drop: B.SANDSTONE_STAIRS, pick: B.SANDSTONE_STAIRS, hidden: f > 0, blast: 0.8 }, pick1));
   }
-  // rails: found in abandoned mines; laid along the way the player looks
-  for (let a = 0; a < 2; a++) {
-    defBlock(B.RAIL + a, '레일', {
-      tiles: a ? 'rail_x' : 'rail_z', render: R_BOX, box: [0, 0, 0, 1, 1 / 16, 1], sel: [0, 0, 0, 1, 2 / 16, 1], solid: false, opaque: false, cutout: true,
-      hardness: 0.7, tool: 'pickaxe', mat: 'metal', needsSupport: true, fluidBreaks: true, drop: B.RAIL, pick: B.RAIL, hidden: a > 0, rail: { axis: a }, blast: 0.7,
-    });
+  // rails: found in abandoned mines; a new one joins up with the rails around it (straight, round a corner, up a
+  // slope). rail: the two sides it joins (facings), the side it rises towards (-1: flat), and for the tile how far
+  // it's turned (a facing: where the tile's top points)
+  const railDef = (id, name, tiles, ends, up, rot, extra) => defBlock(id, name, Object.assign({
+    tiles, render: R_RAIL, solid: false, opaque: false, cutout: true, hardness: 0.7, tool: 'pickaxe', mat: 'metal', needsSupport: true,
+    fluidBreaks: true, sel: up >= 0 ? [0, 0, 0, 1, 0.5, 1] : [0, 0, 0, 1, 2 / 16, 1], blast: 0.7, rail: { ends, up, rot, powered: false, on: false },
+  }, extra));
+  const plain = { drop: B.RAIL, pick: B.RAIL };
+  railDef(B.RAIL, '레일', 'rail_z', [0, 2], -1, 0, plain);
+  railDef(B.RAIL + 1, '레일', 'rail_z', [1, 3], -1, 1, Object.assign({ hidden: true }, plain));
+  for (let f = 0; f < 4; f++) {
+    railDef(B.RAIL_SLOPE + f, '레일', 'rail_z', [f, (f + 2) & 3], f, f & 1, Object.assign({ hidden: true }, plain));
+    railDef(B.RAIL_CURVE + f, '레일', 'rail_corner', [f, (f + 1) & 3], -1, f, Object.assign({ hidden: true }, plain));
+  }
+  // a powered rail speeds a moving cart up (and sends a standing one off away from a wall); switched off it brakes
+  for (let k = 0; k < 12; k++) {
+    const s = k % 6, on = k < 6, up = s >= 2 ? s - 2 : -1;
+    const ends = up >= 0 ? [up, (up + 2) & 3] : s ? [1, 3] : [0, 2];
+    railDef(B.POWERED_RAIL + k, '가속 레일', on ? 'powered_rail_on' : 'powered_rail_off', ends, up, ends[0] & 1,
+      { drop: B.POWERED_RAIL, pick: B.POWERED_RAIL, hidden: k > 0 });
+    BLOCKS[B.POWERED_RAIL + k].rail.powered = true;
+    BLOCKS[B.POWERED_RAIL + k].rail.on = on;
   }
   defBlock(B.MUMMY_SPAWNER, '몬스터 스포너 (미라)', {
     tiles: 'spawner', opaque: false, cutout: true, hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, mat: 'metal', drop: null, spawner: 'mummy', tick: true, blast: 5, xp: [15, 43],
@@ -1595,6 +1650,9 @@ function initRegistry() {
   defItem(I.END_CRYSTAL, 'X드 수정', { icon: 'crystal' });
   defItem(I.CHORUS_FRUIT, '후렴과', { icon: 'wart', pal: { a: [58, 30, 66], b: [140, 96, 150], c: [206, 170, 214] }, food: { hunger: 4, sat: 2.4, always: true, chorus: true } });
   defItem(I.DRAGON_BREATH, '드래곤의 숨결', { icon: 'ball', pal: { a: [60, 10, 70], b: [150, 40, 170], c: [220, 110, 230], d: [255, 210, 255] }, hidden: true });
+  // things to ride
+  defItem(I.MINECART, '마인카트', { icon: 'minecart', stack: 1, vehicle: 'minecart' });
+  defItem(I.BOAT, '보트', { icon: 'boat', stack: 1, vehicle: 'boat' });
   buildIcons();
   initRecipes();
   initSmelting();
@@ -1663,6 +1721,8 @@ const ICON_TEMPLATES = {
   ball: ['................', '................', '................', '.....aaaaa......', '....abbbbba.....', '...abccccdba....', '...abcddcdba....', '...abcdddcba....', '...abccdccba....', '...abbcccbba....', '....abbbbba.....', '.....aaaaa......', '................', '................', '................', '................'],
   endereye: ['................', '................', '.....aaaaaa.....', '....abbbbbba....', '...abbccccbba...', '..abbcdddddcba..', '..abcddeeeddcba.', '..abcdeffeddcba.', '..abcdeffeddcba.', '..abcddeeeddcba.', '..abbcdddddcba..', '...abbccccbba...', '....abbbbbba....', '.....aaaaaa.....', '................', '................'],
   crystal: ['................', '.....wwwwww.....', '....w......w....', '...w..pppp..w...', '..w..pPPPPp..w..', '..w.pPPhhPPp.w..', '..w.pPhhhhPp.w..', '..w.pPhhhhPp.w..', '..w.pPPhhPPp.w..', '..w..pPPPPp..w..', '...w..pppp..w...', '....w......w....', '.....wwwwww.....', '.....kkkkkk.....', '....kKKKKKKk....', '................'],
+  minecart: ['................', '................', '................', '................', '.aaaaaaaaaaaaaa.', '.aLLLLLLLLLLLLa.', '.aMddddddddddMa.', '.aMMMMMMMMMMMMa.', '.aMMMMMMMMMMMMa.', '..aMMMMMMMMMMa..', '..aaaaaaaaaaaa..', '...kk......kk...', '..kKKk....kKKk..', '...kk......kk...', '................', '................'],
+  boat: ['................', '................', '................', '.............hh.', '............hh..', '...........hh...', 'aa........hh..aa', 'aba......hh..aba', 'abbaaaaaaaaaabba', '.abbbbbbbbbbbba.', '.abccccccccccba.', '..abbbbbbbbbba..', '...aaaaaaaaaa...', '................', '................', '................'],
   wart: ['................', '................', '.........aa.....', '....aa..abba....', '...abba.abbba...', '...abcba.abba...', '....abbaabcba...', '.....aabbbba....', '....abbbcbba....', '...abbcbbbba....', '...abbbbbba.....', '....abbbba......', '.....aaaa.......', '................', '................', '................'],
 };
 const FISH_PAL = {
@@ -1799,6 +1859,8 @@ function itemIconCanvas(def) {
     case 'rod': return drawTemplate(ICON_TEMPLATES.rod, { h: handle, s: [220, 220, 220], k: [110, 110, 116] });
     case 'fish': return drawTemplate(ICON_TEMPLATES.fish, FISH_PAL[def.pal]);
     case 'bed': return drawTemplate(ICON_TEMPLATES.bed, { w: [240, 240, 236], r: [176, 30, 34], p: [140, 100, 56] });
+    case 'minecart': return drawTemplate(ICON_TEMPLATES.minecart, { a: [40, 40, 44], L: [206, 206, 212], M: [150, 150, 156], d: [96, 96, 102], k: [26, 26, 28], K: [84, 84, 90] });
+    case 'boat': return drawTemplate(ICON_TEMPLATES.boat, { a: [74, 52, 30], b: [164, 128, 78], c: [120, 90, 52], h: [140, 104, 58] });
   }
   return drawTemplate(ICON_TEMPLATES.stick, { h: [255, 0, 255] });
 }

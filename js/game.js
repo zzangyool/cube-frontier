@@ -150,6 +150,8 @@ class Game {
     this.state = 'title';
     this.keys = {};
     this.mouse = { left: false, right: false };
+    this.clickSeen = [true, true, true];   // per mouse button: has a tick seen it down since it was pressed?
+    this.lateUp = [false, false, false];   // let go before that: let go after the next tick
     this.world = null;
     this.entities = [];
     this.fx = [];
@@ -163,6 +165,7 @@ class Game {
     this.net = null;   // NetHost while this world is open to LAN, NetClient while playing in a friend's world
 
     this.ui = new UI(this);
+    this.touch = new TouchControls(this);
     this.applySettings();
     this.bindEvents();
     this.last = performance.now();
@@ -230,6 +233,9 @@ class Game {
     this.world = new World(data.seed, World.deserializeMods(data.mods), data.gen);
     this.mobs = new MobManager(this);
     this.mobs.deserialize(data.mobs);
+    this.vehicles = new VehicleManager(this);
+    this.vehicles.load(data.vehicles);
+    this.riding = null;   // the minecart or boat this player sits in
     this.attackTimer = 10; this.bowCharge = 0; this.targetMob = null; this.targetPlayer = null;
     this.furnaces = new Map(Object.entries(data.furnaces || {}));
     this.chests = new Map(Object.entries(data.chests || {}));
@@ -275,6 +281,8 @@ class Game {
     for (const e of this.entities) e.dispose();
     this.entities = [];
     if (this.mobs) { this.mobs.dispose(); this.mobs = null; }
+    if (this.vehicles) { this.vehicles.dispose(); this.vehicles = null; }
+    this.riding = null;
     if (this.net) this.net.disposeProxies();
     this.ui.clearChat();
     this.particles.clear();
@@ -305,6 +313,7 @@ class Game {
       time: this.time, player: this.player.toJSON(), inventory: this.inventory.toJSON(), mods: this.world.serializeMods(),
       mobs: this.mobs.serialize(), furnaces: Object.fromEntries(this.furnaces), chests: Object.fromEntries(this.chests),
       lanPlayers: d.lanPlayers || {}, weather: this.weather.toJSON(), portals: this.portals.toJSON(), end: this.endFight.toJSON(),
+      vehicles: this.vehicles.serialize(),
     };
   }
 
@@ -418,7 +427,7 @@ class Game {
     if (!MODE_NAMES[mode] || mode === this.mode) return;
     const p = this.player, was = this.mode;
     this.mode = mode;
-    if (mode === 'spectator') { p.flying = true; p.vel.y = 0; this.mouse.left = this.mouse.right = false; this.bowCharge = 0; this.hand.pull = 0; }
+    if (mode === 'spectator') { this.dismount(false); p.flying = true; p.vel.y = 0; this.mouse.left = this.mouse.right = false; this.bowCharge = 0; this.hand.pull = 0; }
     else {
       if (was === 'spectator') p.unstick();          // don't end up inside a wall
       if (mode === 'survival') { p.flying = false; p.fallPeak = null; }
@@ -732,7 +741,8 @@ class Game {
 
   // ---------- pointer lock / states ----------
   requestLock() {
-    if (this.noLock) { this.locked = true; this.ui.clickToPlay(false); return; }
+    // in touch mode (a tablet without a mouse) the game has the input without pointer lock
+    if (this.noLock || this.touch.on) { this.locked = true; this.ui.clickToPlay(false); return; }
     try {
       const p = this.canvas.requestPointerLock();
       if (p && p.catch) p.catch(() => this.ui.clickToPlay(true));
@@ -794,6 +804,7 @@ class Game {
     if (this.state === 'inventory') this.ui.closeInventory();
     if (this.state === 'chat') this.ui.showChatInput(false);
     if (this.net) this.net.onLocalDeath(cause);
+    this.dismount(false, true);
     this.player.sleep = null;
     this.dropHook();
     this.state = 'dead';
@@ -1049,6 +1060,7 @@ class Game {
       this.camera.updateProjectionMatrix();
     });
     document.addEventListener('pointerlockchange', () => {
+      if (this.touch.on) return;   // touch mode doesn't use pointer lock (it was let go when touch mode began)
       this.locked = document.pointerLockElement === this.canvas;
       if (this.locked) this.ui.clickToPlay(false);
       else if (this.state === 'playing' && !this.noLock) this.pause();
@@ -1064,13 +1076,11 @@ class Game {
     window.addEventListener('keydown', e => this.onKeyDown(e));
     window.addEventListener('keyup', e => { this.keys[e.code] = false; if (e.code === 'KeyW') this.wSprint = false; });
     window.addEventListener('blur', () => { this.keys = {}; this.wSprint = false; this.mouse.left = this.mouse.right = false; });
-    this.canvas.addEventListener('mousedown', e => this.onMouseDown(e));
-    window.addEventListener('mouseup', e => {
-      if (e.button === 0) this.mouse.left = false;
-      if (e.button === 2) { this.mouse.right = false; this.eatTimer = 0; if (this.bowCharge > 0) this.releaseBow(); }
-    });
+    // in touch mode mouse events are only the browser's copies of taps (a real mouse button turns touch mode off first)
+    this.canvas.addEventListener('mousedown', e => { if (!this.touch.on) this.onMouseDown(e); });
+    window.addEventListener('mouseup', e => { if (!this.touch.on) this.releaseMouse(e.button); });
     window.addEventListener('mousemove', e => {
-      if (this.state !== 'playing' || !this.locked || this.noLock) return;
+      if (this.state !== 'playing' || !this.locked || this.noLock || this.touch.on) return;
       const s = 0.0022 * this.settings.sensitivity;
       this.player.yaw -= e.movementX * s;
       this.player.pitch = clamp(this.player.pitch - e.movementY * s, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01);
@@ -1109,6 +1119,7 @@ class Game {
         this.lastWTap = now;
       }
       const spec = this.mode === 'spectator';
+      if ((code === 'ShiftLeft' || code === 'ShiftRight') && this.riding) this.dismount(false);
       if (code.startsWith('Digit')) { const n = +code.slice(5); if (n >= 1 && n <= 9) this.selectSlot(n - 1); }
       else if (code === 'KeyE') { if (!spec) this.openInventory(null); }
       else if (code === 'KeyQ') { if (!spec) this.dropHeld(e.ctrlKey); }
@@ -1120,7 +1131,7 @@ class Game {
       else if (code === 'Space' && this.mode === 'creative') {
         const now = performance.now();
         if (now - this.lastSpace < 300) { this.toggleFly(); this.lastSpace = 0; } else this.lastSpace = now;
-      } else if (code === 'Escape' && (!this.locked || this.noLock)) this.pause();
+      } else if (code === 'Escape' && (!this.locked || this.noLock || this.touch.on)) this.pause();
     } else if (st === 'chat') {
       if (code === 'Escape') this.closeChat('');   // chat box lost focus
     } else if (st === 'inventory') {
@@ -1134,26 +1145,40 @@ class Game {
     if (this.state === 'chat') { this.closeChat(''); return; }
     if (this.state !== 'playing') return;
     if (!this.locked) { this.requestLock(); return; }
+    if (e.button === 1) e.preventDefault();
+    this.pressMouse(e.button);
+  }
+
+  // a mouse button pressed (0 left, 1 middle, 2 right), by the mouse or by the touch buttons
+  pressMouse(button) {
     Sound.init();
     if (this.mode === 'spectator') return;   // spectators only watch
-    if (e.button === 0) {
+    this.clickSeen[button] = false;
+    this.lateUp[button] = false;
+    if (button === 0) {
       this.mouse.left = true;
       this.hand.doSwing();
       if (this.hitFireball()) { this.mouse.left = false; return; }
       if (this.targetPlayer) { this.attackPlayer(this.targetPlayer); this.mouse.left = false; return; }
       if (this.targetMob) { this.attackMob(this.targetMob); this.mouse.left = false; return; }
+      if (this.targetVehicle) { this.hitVehicle(this.targetVehicle); this.mouse.left = false; return; }
       // hit in survival, the dragon egg teleports away (like the original)
       if (this.target && this.target.id === B.DRAGON_EGG && this.mode === 'survival') { this.teleportEgg(this.target); this.mouse.left = false; return; }
       this.attackTimer = 0;
       if (!this.target) Sound.swing();
       if (this.mode === 'creative') this.breakCooldown = 0;
-    } else if (e.button === 2) {
+    } else if (button === 2) {
       this.mouse.right = true;
       this.placeCooldown = 0;
-    } else if (e.button === 1) {
-      e.preventDefault();
-      this.pickBlock();
-    }
+    } else if (button === 1) this.pickBlock();
+  }
+
+  releaseMouse(button) {
+    // a click quicker than a frame (a short tap) still counts: the button is let go once a tick has seen it down
+    if (!this.clickSeen[button] && this.state === 'playing') { this.lateUp[button] = true; return; }
+    this.lateUp[button] = false;
+    if (button === 0) this.mouse.left = false;
+    if (button === 2) { this.mouse.right = false; this.eatTimer = 0; if (this.bowCharge > 0) this.releaseBow(); }
   }
 
   toggleFly() {
@@ -1427,7 +1452,8 @@ class Game {
   // a block that does something when right-clicked (whatever is held)
   isInteractive(id) {
     const d = BLOCKS[id];
-    return id === B.CRAFTING_TABLE || id === B.FURNACE || id === B.FURNACE_LIT || id === B.ENCHANT_TABLE || B_DOOR[id] || !!d.bed || d.container === 'chest' || id === B.DRAGON_EGG;
+    return id === B.CRAFTING_TABLE || id === B.FURNACE || id === B.FURNACE_LIT || id === B.ENCHANT_TABLE || B_DOOR[id] || !!d.bed || d.container === 'chest' || id === B.DRAGON_EGG ||
+      !!(d.rail && d.rail.powered);
   }
 
   tryPlace() {
@@ -1435,6 +1461,8 @@ class Game {
     const w = this.world, p = this.player;
     const held0 = this.inventory.held;
     if (held0 && (held0.id === I.BUCKET || held0.id === I.WATER_BUCKET || held0.id === I.LAVA_BUCKET) && !(hit && this.isInteractive(hit.id))) return this.useBucket(held0);
+    // a minecart goes on a rail (a powered one too), a boat on water or the ground
+    if (held0 && ITEMS[held0.id].vehicle && !(hit && this.isInteractive(hit.id) && !railOf(hit.id))) return this.placeVehicle(held0);
     if (!hit) return false;
     if (hit.id === B.CRAFTING_TABLE) { this.openInventory('table'); return true; }
     if (hit.id === B.FURNACE || hit.id === B.FURNACE_LIT) { this.openInventory('furnace', hit); return true; }
@@ -1447,6 +1475,8 @@ class Game {
       if (w.setDoor(hit.x, hit.y, hit.z, open)) { Sound.door(open, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5); this.hand.doSwing(); }
       return true;
     }
+    // a powered rail switches on and off
+    if (togglePoweredRail(w, hit.x, hit.y, hit.z)) { Sound.click(); this.hand.doSwing(); return true; }
     const held = this.inventory.held;
     const hd = held && ITEMS[held.id];
     if (hd && hd.armor) return this.equipHeld();
@@ -1470,8 +1500,9 @@ class Game {
     if (id === B.CHEST) id += (this.lookFacing() + 2) & 3;
     // an X더 포탈 틀 faces the player (its portal goes on that side)
     if (id === B.END_FRAME) id += (this.lookFacing() + 2) & 3;
-    // rails run the way the player looks
-    if (id === B.RAIL) id += this.lookFacing() & 1;
+    // a rail starts off running the way the player looks; once laid it joins up with the rails around it
+    const newRail = railOf(id);
+    if (newRail) id = railShapeId(newRail.powered, newRail.on, this.lookFacing(), oppFace(this.lookFacing()), -1);
     // a cactus grows on sand or more cactus, with nothing solid beside it
     if (id === B.CACTUS) {
       const below = w.getBlock(px, py - 1, pz);
@@ -1503,6 +1534,7 @@ class Game {
       if (nd.render === R_CROSS && id !== B.MUSHROOM_RED && id !== B.MUSHROOM_BROWN && !soil.includes(below)) return false;
     }
     w.setBlock(px, py, pz, id);
+    if (newRail) shapeNewRail(w, px, py, pz, this.lookFacing());
     if (nd.solid && w.getBlock(px, py - 1, pz) === B.FARMLAND) w.setBlock(px, py - 1, pz, B.DIRT);
     this.spawnPlaceFx(px, py, pz, id);
     Sound.place(nd.mat);
@@ -1938,6 +1970,82 @@ class Game {
     return true;
   }
 
+  // ---------- minecarts and boats ----------
+  // set one down: a minecart on the rail aimed at, a boat on the water (or ground) aimed at, facing the way the player looks
+  placeVehicle(held) {
+    const kind = ITEMS[held.id].vehicle, cam = this.camera, dir = new THREE.Vector3();
+    cam.getWorldDirection(dir);
+    let x, y, z, yaw = this.player.yaw;
+    if (kind === 'minecart') {
+      const hit = this.target, r = hit && railOf(hit.id);
+      if (!r) { this.ui.toast('마인카트는 레일 위에 놓아야 합니다'); return false; }
+      x = hit.x + 0.5; y = hit.y + (r.up >= 0 ? 0.5 : 0); z = hit.z + 0.5;
+      yaw = Math.atan2(FACE_DIRS[r.ends[0]][0], FACE_DIRS[r.ends[0]][1]);
+    } else {
+      const reach = this.mode === 'creative' ? REACH + 1 : REACH;
+      const hit = raycastVoxel(this.world, cam.position.x, cam.position.y, cam.position.z, dir.x, dir.y, dir.z, reach, true);
+      if (!hit || isLava(hit.id)) return false;
+      x = hit.x + 0.5; z = hit.z + 0.5;
+      if (isWater(hit.id)) y = hit.y + 0.8;
+      else if (hit.ny === 1 || !B_SOLID[hit.id]) { const top = this.world.solidTop(hit.x, hit.y, hit.z); y = top >= 0 ? top : hit.y; }
+      else return false;
+    }
+    if (this.vehicles.list.some(v => Math.hypot(v.pos.x - x, v.pos.y - y, v.pos.z - z) < 0.8)) return false;
+    this.vehicles.place(kind, x, y, z, yaw);
+    Sound.place(kind === 'boat' ? 'wood' : 'metal');
+    this.hand.doSwing();
+    if (this.mode !== 'creative') this.inventory.consumeHeld();
+    return true;
+  }
+
+  hitVehicle(v) {
+    const h = this.meleeHit(null);
+    this.vehicles.hitBy(v, h.dmg, this.mode === 'creative');
+  }
+
+  // get in (a friend's game asks the host first)
+  mount(v) {
+    if (this.riding || v.removed || this.mode === 'spectator' || this.player.sleep) return false;
+    if (v.rider !== null && v.rider !== undefined) { this.ui.toast('다른 플레이어가 타고 있습니다'); return false; }
+    if (this.vehicles.remote) { this.net.send({ t: 'vride', id: v.nid }); return true; }
+    this.startRide(v);
+    return true;
+  }
+
+  startRide(v) {
+    const p = this.player;
+    this.riding = v;
+    if (!this.vehicles.remote) v.rider = p;
+    p.flying = false; p.sprinting = false; p.fallPeak = null;
+    this.seatPlayer();
+    Sound.place(v.kind === 'boat' ? 'wood' : 'metal');
+    this.ui.toast(v.kind === 'boat' ? '보트: W/S 노 젓기 · A/D 방향 바꾸기 · Shift 내리기' : '마인카트: W 출발 · Shift 내리기');
+  }
+
+  // get off. gone: the vehicle broke or vanished; stay: leave the player where they are (a teleport, death)
+  dismount(gone, stay) {
+    const v = this.riding;
+    if (!v) return;
+    this.riding = null;
+    const p = this.player;
+    if (this.vehicles.remote) {
+      if (!gone && this.net) this.net.send({ t: 'vleave', id: v.nid, s: [r2(v.pos.x), r2(v.pos.y), r2(v.pos.z), r2(v.yaw), r2(v.vel.x), r2(v.vel.z)] });
+      // (from now on it's the host's again: shown where it was left until the host says otherwise)
+      v.netPos.copy(v.pos); v.netYaw = v.yaw; v.netPitch = v.pitch;
+    } else if (v.rider === p) v.rider = null;
+    if (stay) return;
+    const spot = this.vehicles.dismountSpot(v);
+    p.pos.set(spot.x, spot.y, spot.z);
+    p.vel.set(0, 0, 0); p.fallPeak = null;
+  }
+
+  // the rider sits in the seat (their feet below it, their eyes above it), going along with the vehicle
+  seatPlayer() {
+    const v = this.riding, p = this.player;
+    p.pos.set(v.pos.x, v.seatY - SIT_DROP, v.pos.z);
+    p.vel.copy(v.vel);
+  }
+
   // ---------- combat ----------
   weaponStats() {
     const t = this.heldTool();
@@ -2064,7 +2172,7 @@ class Game {
   updateInteraction(dt) {
     const p = this.player, cam = this.camera;
     if (this.mode === 'spectator') {
-      this.target = null; this.targetMob = null; this.targetPlayer = null;
+      this.target = null; this.targetMob = null; this.targetPlayer = null; this.targetVehicle = null;
       this.selection.visible = false; this.crack.visible = false;
       this.breakProgress = 0; this.eatTimer = 0;
       return;
@@ -2076,11 +2184,15 @@ class Game {
     // entities in front of the block under the crosshair take priority (reach 3 in survival, like the original)
     const mobReach = Math.min(this.mode === 'creative' ? 5 : 3, hit ? hit.dist + 0.01 : 99);
     const mh = this.mobs.raycast(cam.position.x, cam.position.y, cam.position.z, dir.x, dir.y, dir.z, mobReach);
-    // other players (multiplayer) in front of both
-    const ph = this.net ? this.net.raycastPlayers(cam.position, dir, mh ? mh.dist : mobReach) : null;
+    // minecarts and boats (not the one being ridden)
+    const vh = this.vehicles.raycast(cam.position, dir, mobReach, this.riding);
+    const vFirst = !!vh && (!mh || vh.dist < mh.dist);
+    // other players (multiplayer) in front of all of them
+    const ph = this.net ? this.net.raycastPlayers(cam.position, dir, vFirst ? vh.dist : mh ? mh.dist : mobReach) : null;
     this.targetPlayer = ph ? ph.target : null;
-    this.targetMob = mh && !ph ? mh.mob : null;
-    if (this.targetMob || this.targetPlayer) hit = null;
+    this.targetVehicle = vFirst && !ph ? vh.vehicle : null;
+    this.targetMob = mh && !ph && !vFirst ? mh.mob : null;
+    if (this.targetMob || this.targetPlayer || this.targetVehicle) hit = null;
     this.target = hit;
     if (hit) {
       const bx = B_BOX[hit.id] || [0, 0, 0, 1, 1, 1];
@@ -2154,6 +2266,13 @@ class Game {
       if (m.def.villager && !m.baby) { this.openTrade(m); this.mouse.right = false; return; }
       if (this.interactMob(m, held)) { this.mouse.right = false; return; }
     }
+    // right-click a minecart or a boat: get in
+    if (this.mouse.right && this.targetVehicle && this.placeCooldown <= 0) {
+      this.placeCooldown = 0.25;
+      this.mouse.right = false;
+      if (this.mount(this.targetVehicle)) this.hand.doSwing();
+      return;
+    }
     const interactive = hit && this.isInteractive(hit.id);
     // fishing rod: cast, then reel in
     if (held && held.id === I.FISHING_ROD && !interactive) {
@@ -2191,7 +2310,7 @@ class Game {
           this.mouse.right = false;
         }
       } else if (this.placeCooldown <= 0) {
-        const once = interactive || (hd && (hd.armor || hd.egg || hd.places || held.id === I.BUCKET || held.id === I.BED || held.id === I.FIRE_CHARGE || held.id === I.FLINT_AND_STEEL || held.id === I.END_CRYSTAL));   // one use per click
+        const once = interactive || (hd && (hd.armor || hd.egg || hd.places || hd.vehicle || held.id === I.BUCKET || held.id === I.BED || held.id === I.FIRE_CHARGE || held.id === I.FLINT_AND_STEEL || held.id === I.END_CRYSTAL));   // one use per click
         if (this.tryPlace()) { this.placeCooldown = 0.22; if (once) this.mouse.right = false; }
         else this.placeCooldown = 0.1;
         if (this.state !== 'playing') this.mouse.right = false;
@@ -2367,6 +2486,7 @@ class Game {
       return;
     }
     if (!this.world) return;
+    this.touch.update();
     try {
       this.tick(dt);
     } catch (err) {
@@ -2396,10 +2516,19 @@ class Game {
         } : {};
         if (p.sleep) {
           // lying in bed: moving gets the player up
+          if (this.riding) this.dismount(false, true);
           p.sleep.t += dt;
           p.pos.set(p.sleep.x, p.sleep.y, p.sleep.z); p.vel.set(0, 0, 0);
           if (p.hurtTime > 0) p.hurtTime -= dt;
           if (input.forward || input.back || input.left || input.right || input.jump || input.sprint) this.wake();
+        } else if (this.riding) {
+          // sitting in a minecart or a boat: it moves, the player goes along (a teleport or a portal gets them out)
+          const v = this.riding;
+          if (Math.hypot(p.pos.x - v.pos.x, p.pos.y - (v.seatY - SIT_DROP), p.pos.z - v.pos.z) > 2.5) this.dismount(false, true);
+          else {
+            this.vehicles.stepRidden(dt, input);
+            if (this.riding) { this.seatPlayer(); p.ride(dt); }
+          }
         } else {
           const wasWater = p.inWater;
           p.update(dt, input);
@@ -2414,8 +2543,10 @@ class Game {
         const h = this.inventory.held;
         if (!h || h.id !== I.FISHING_ROD || st === 'dead' || !this.hook.update(dt, this.rodTip())) this.dropHook();
       }
-      if (st === 'playing') this.updateInteraction(dt);
-      else { this.crack.visible = false; }
+      if (st === 'playing') {
+        this.updateInteraction(dt);
+        for (const b of [0, 1, 2]) { this.clickSeen[b] = true; if (this.lateUp[b]) this.releaseMouse(b); }
+      } else { this.crack.visible = false; }
       // entities
       for (let i = this.entities.length - 1; i >= 0; i--) {
         if (!this.entities[i].update(dt)) { this.entities[i].dispose(); this.entities.splice(i, 1); }
@@ -2423,6 +2554,7 @@ class Game {
       this.attackTimer += dt;
       Sound.setListener(p.pos.x, p.eyeY, p.pos.z, p.yaw);
       this.mobs.update(dt);
+      this.vehicles.update(dt);
       if (this.net) this.net.tick(dt);
       if (this.entities.length > 300) { this.entities[0].dispose(); this.entities.shift(); }
       this.particles.update(dt, this.world);

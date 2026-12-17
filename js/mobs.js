@@ -2707,8 +2707,8 @@ class MobManager {
         a.moveBox(-nx * push, 0, -nz * push);
         b.moveBox(nx * push, 0, nz * push);
       }
-      // player (spectators pass through everything)
-      if (this.game.state === 'dead' || this.game.mode === 'spectator') continue;
+      // player (spectators pass through everything; a rider sits tight)
+      if (this.game.state === 'dead' || this.game.mode === 'spectator' || this.game.riding) continue;
       const r = (a.bw + P_W) / 2;
       const dx = pl.pos.x - a.pos.x, dz = pl.pos.z - a.pos.z;
       if (Math.abs(dx) >= r || Math.abs(dz) >= r) continue;
@@ -2814,7 +2814,7 @@ class MobManager {
       }
       m.syncModel(dt);
       // mobs still push this player around
-      if (!m.alive || m.def.noPush || g.state === 'dead' || pl.flying) continue;
+      if (!m.alive || m.def.noPush || g.state === 'dead' || pl.flying || g.riding) continue;
       const r = (m.bw + P_W) / 2, dx = pl.pos.x - m.pos.x, dz = pl.pos.z - m.pos.z;
       if (Math.abs(dx) >= r || Math.abs(dz) >= r || pl.pos.y > m.pos.y + m.bh || m.pos.y > pl.pos.y + P_H) continue;
       const d = Math.hypot(dx, dz) || 0.01, push = (r - d) * Math.min(1, dt * 6) * 0.3;

@@ -143,7 +143,7 @@ const LOOT_TABLES = {
     { rolls: [1, 1], items: [[I.GOLDEN_APPLE, 1, 1, 20], ['book', 1, 1, 10], [I.IRON_PICKAXE, 1, 1, 5], [null, 0, 0, 25]] },
     { rolls: [2, 4], items: [[I.IRON_INGOT, 1, 5, 10], [I.GOLD_INGOT, 1, 3, 5], [I.LAPIS, 4, 9, 5], [I.DIAMOND, 1, 2, 3], [I.COAL, 3, 8, 10],
       [I.BREAD, 1, 3, 15], [I.SEEDS, 2, 4, 10], [I.BAKED_POTATO, 1, 3, 10]] },
-    { rolls: [3, 3], items: [[B.RAIL, 4, 8, 20], [B.TORCH, 1, 16, 15], [I.STICK, 2, 6, 10], [B.PLANKS, 2, 8, 10]] },
+    { rolls: [3, 3], items: [[B.RAIL, 4, 8, 20], [B.POWERED_RAIL, 1, 4, 5], [B.TORCH, 1, 16, 15], [I.STICK, 2, 6, 10], [B.PLANKS, 2, 8, 10]] },
   ],
   // the desert temple's treasure room
   desert_temple: () => [

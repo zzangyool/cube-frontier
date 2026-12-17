@@ -9,7 +9,7 @@
 //  - room code (any web page, even a static one): browsers talk directly over WebRTC. The free PeerJS
 //    cloud server only introduces them; the host's game does the relay's routing itself.
 
-const NET_VERSION = 7;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves
+const NET_VERSION = 8;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves; 8: minecarts, boats
 const NET_MODES = { s: 'survival', c: 'creative', x: 'spectator' };
 const netMode = m => (m === 'creative' ? 'c' : m === 'spectator' ? 'x' : 's');
 const SNAP_HZ = 15, STATE_HZ = 20;
@@ -118,6 +118,7 @@ class PlayerAvatar {
     this.spectator = false; this.creative = false;
     this.hitCool = 0;   // PvP: time until this player can be hit again
     this.sleeping = false;
+    this.riding = false;            // sitting in a minecart or a boat
     this.hookPos = null; this.hookMesh = null; this.hookLine = null;   // their fishing bobber
   }
 
@@ -146,6 +147,7 @@ class PlayerAvatar {
     this.spectator = !!o.spec;   // spectators are invisible to everyone else
     this.creative = !!o.crea;
     this.sleeping = !!o.sleep;
+    this.riding = !!o.ride;
     this.setHook(o.hook || null);
     if (o.held !== this.heldId) this.setHeld(o.held || 0);
     if (o.armor) this.setArmor(o.armor);
@@ -193,10 +195,13 @@ class PlayerAvatar {
     const sp = dt > 0 ? Math.hypot(this.pos.x - prev.x, this.pos.z - prev.z) / dt : 0;
     this.walkAmt += (Math.min(1, sp / 4) - this.walkAmt) * Math.min(1, dt * 10);
     this.walk += sp * dt * 2.6;
-    const sw = Math.sin(this.walk) * 0.9 * this.walkAmt;
+    const sw = this.riding ? 0 : Math.sin(this.walk) * 0.9 * this.walkAmt;
     this.legL.rotation.x = sw; this.legR.rotation.x = -sw;
-    this.armL.rotation.x = -sw * 0.8;
-    let ar = sw * 0.8;
+    // seated: legs out in front, a little apart
+    if (this.riding) { this.legL.rotation.x = this.legR.rotation.x = -Math.PI / 2 + 0.1; this.legL.rotation.z = -0.12; this.legR.rotation.z = 0.12; }
+    else this.legL.rotation.z = this.legR.rotation.z = 0;
+    this.armL.rotation.x = this.riding ? -0.4 : -sw * 0.8;
+    let ar = this.riding ? -0.4 : sw * 0.8;
     if (this.swingT > 0) { this.swingT -= dt; ar = -Math.sin((1 - this.swingT / 0.3) * Math.PI) * 1.4; }
     this.armR.rotation.x = this.heldId && this.swingT <= 0 ? ar * 0.6 - 0.3 : ar;
     this.head.rotation.x = -this.pitch;
@@ -297,6 +302,11 @@ class ArrowProxy {
   dispose() { this.game.scene.remove(this.mesh); this.mat.dispose(); }
 }
 
+// a ridden vehicle as a friend's game reports it: [nid, x, y, z, yaw, pitch, vx, vy, vz, rowing]
+function vehicleState(v) {
+  return [v.nid, r2(v.pos.x), r2(v.pos.y), r2(v.pos.z), r2(v.yaw), r2(v.pitch), r2(v.vel.x), r2(v.vel.y), r2(v.vel.z), v.rowing ? 1 : 0];
+}
+
 // ======================================================================
 // A friend, as the host's game sees them
 class RemotePlayer {
@@ -305,6 +315,7 @@ class RemotePlayer {
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3();
     this.yaw = 0; this.pitch = 0; this.health = 20; this.dead = false; this.held = 0; this.flags = 0;
     this.sleeping = false; this.sleepSince = 0; this.hook = null;
+    this.riding = null;            // the vehicle they sit in (the host's copy)
     this.ready = false;            // true after its first position update
     this.room = { f: 36, p: [] };  // free slots / ids with room in a stack (for item pickup)
     this.armor = [0, 0, 0, 0];
@@ -328,7 +339,9 @@ class RemotePlayer {
     this.sleeping = sleeping;
     this.hook = Array.isArray(m.hk) ? m.hk.map(Number) : null;
     this.ready = true;
-    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', crea: this.mode === 'creative', armor: this.armor, sleep: sleeping, hook: this.hook });
+    // riding: where their vehicle is now
+    if (Array.isArray(m.vh) && this.game.vehicles) this.game.vehicles.riderState(this, m.vh.map(Number));
+    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', crea: this.mode === 'creative', armor: this.armor, sleep: sleeping, hook: this.hook, ride: !!this.riding });
   }
 
   // a monster or arrow hit this friend: their own game applies it (armour of invulnerability, knockback)
@@ -816,6 +829,8 @@ class NetHost extends NetConn {
     rp.avatar.dispose();
     for (const [k, who] of this.locks) if (who === id) this.locks.delete(k);
     for (const m of this.game.mobs ? this.game.mobs.mobs : []) if (m.target === rp) m.target = null;
+    for (const v of this.game.vehicles ? this.game.vehicles.list : []) if (v.rider === rp) v.rider = null;
+    rp.riding = null;
     this.system(`${rp.name}님이 나갔습니다`);
     this.sendInfo();
   }
@@ -987,6 +1002,28 @@ class NetHost extends NetConn {
         break;
       }
       case 'bedboom': if (Math.hypot(m.x - rp.pos.x, m.z - rp.pos.z) < 8) g.bedBoom(m.x | 0, m.y | 0, m.z | 0); break;
+      // minecarts and boats: a friend gets in, gets out, hits one, sets one down, walks into one
+      case 'vride': {
+        const ok = g.vehicles.mountFor(rp, m.id);
+        this.send(ok === true ? { t: 'vrode', to: rp.id, id: m.id } : { t: 'vrode', to: rp.id, id: m.id, no: ok === 'busy' ? 1 : 2 });
+        break;
+      }
+      case 'vleave': g.vehicles.leaveFor(rp, m.id, m.s); break;
+      case 'vhit': {
+        const v = g.vehicles.findNid(m.id);
+        if (v && rp.alivePlayer && rp.mode !== 'spectator' && v.pos.distanceTo(rp.pos) < 8) v.hit(Math.min(+m.dmg || 0, 40), rp.mode === 'creative');
+        break;
+      }
+      case 'vplace': {
+        const x = +m.x, y = +m.y, z = +m.z;
+        if (VEHICLE_DEFS[m.k] && [x, y, z].every(Number.isFinite) && rp.alivePlayer && rp.pos.distanceTo(new THREE.Vector3(x, y, z)) < 10) g.vehicles.add(m.k, x, y, z, +m.yaw || 0);
+        break;
+      }
+      case 'vpush': {
+        const v = g.vehicles.findNid(m.id);
+        if (v && !v.rider && Array.isArray(m.v) && v.pos.distanceTo(rp.pos) < 3) { v.vel.x += clamp(+m.v[0] || 0, -2, 2); v.vel.z += clamp(+m.v[1] || 0, -2, 2); }
+        break;
+      }
       case 'vopen': this.villagerOpen(rp, m); break;
       case 'vtrade': this.villagerTrade(rp, m); break;
       case 'vclose': { const mob = this.findMob(m.id); if (mob && mob.trader === rp) mob.busyT = 0; break; }
@@ -1029,12 +1066,12 @@ class NetHost extends NetConn {
     // then worn armour and the fishing bobber
     const hk = g.hook ? [r2(g.hook.pos.x), r2(g.hook.pos.y), r2(g.hook.pos.z)] : 0;
     const players = [[0, this.name, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(p.yaw), r2(p.pitch),
-      g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0) | (g.mode === 'creative' ? 16 : 0) | (p.sleep ? 32 : 0),
+      g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0) | (g.mode === 'creative' ? 16 : 0) | (p.sleep ? 32 : 0) | (g.riding ? 64 : 0),
       g.inventory.armorIds(), hk]];
     for (const rp of this.remotes.values()) {
       if (!rp.ready) continue;
       players.push([rp.id, rp.name, r2(rp.pos.x), r2(rp.pos.y), r2(rp.pos.z), r2(rp.yaw), r2(rp.pitch), rp.held,
-        (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0) | (rp.mode === 'creative' ? 16 : 0) | (rp.sleeping ? 32 : 0), rp.armor, rp.hook || 0]);
+        (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0) | (rp.mode === 'creative' ? 16 : 0) | (rp.sleeping ? 32 : 0) | (rp.riding ? 64 : 0), rp.armor, rp.hook || 0]);
     }
     const mobs = [], items = [], tnts = [], arrows = [], orbs = [];
     for (const m of g.mobs.mobs) {
@@ -1050,6 +1087,7 @@ class NetHost extends NetConn {
       else if (e.stack || e.iconId) items.push([this.nid(e), e.iconId || e.stack.id, r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), e.netScale || 0]);
     }
     for (const a of g.mobs.arrows) arrows.push([this.nid(a), r2(a.pos.x), r2(a.pos.y), r2(a.pos.z), r2(a.vel.x), r2(a.vel.y), r2(a.vel.z)]);
+    const vehicles = g.vehicles.netRows(this);
     // (the dragon is seen from much further away)
     const near = (rp, row, i, far) => Math.abs(row[i] - rp.pos.x) < (far ? 240 : NET_VIEW) && Math.abs(row[i + 2] - rp.pos.z) < (far ? 240 : NET_VIEW);
     const bossT = this.mobType.ender_dragon;
@@ -1060,6 +1098,7 @@ class NetHost extends NetConn {
         p: players.filter(r => r[0] !== rp.id),
         m: mobs.filter(r => near(rp, r, 2, r[1] === bossT)), i: items.filter(r => near(rp, r, 2)),
         n: tnts.filter(r => near(rp, r, 1)), a: arrows.filter(r => near(rp, r, 1)), o: orbs.filter(r => near(rp, r, 1)),
+        v: vehicles.filter(r => near(rp, r, 2) || r[7] === rp.id),
       });
     }
   }
@@ -1150,6 +1189,14 @@ class NetClient extends NetConn {
       // an X더 진주 this player threw landed
       case 'tp': if (g.state !== 'dead' && [m.x, m.y, m.z].every(Number.isFinite)) g.teleportPlayer(m.x, m.y, m.z, true); break;
       case 'mobused': g.applyMobUse(m.r || {}, m.item | 0); break;
+      // the host let this player into a minecart or boat (or someone got there first)
+      case 'vrode': {
+        const v = g.vehicles && g.vehicles.byNid.get(m.id);
+        if (m.no || !v) { if (m.no === 1) g.ui.toast('다른 플레이어가 타고 있습니다'); break; }
+        if (!g.riding && g.state !== 'dead') g.startRide(v);
+        else this.send({ t: 'vleave', id: m.id });
+        break;
+      }
       case 'vtrades': {
         const mob = g.mobs.byNid.get(m.id);
         g.openInventory('trade', null, { mob, nid: m.id, job: m.job | 0, data: m.data, remote: true });
@@ -1264,6 +1311,7 @@ class NetClient extends NetConn {
         f: (g.hand.swinging ? 1 : 0) | (pl.hurtTime > 0 ? 2 : 0) | (pl.flying ? 4 : 0) | (pl.sleep ? 8 : 0), room: this.room(),
         md: netMode(g.mode), ar: g.inventory.armorIds(),
         hk: g.hook ? [r2(g.hook.pos.x), r2(g.hook.pos.y), r2(g.hook.pos.z)] : undefined,
+        vh: g.riding ? vehicleState(g.riding) : undefined,
       });
     }
     this.saveT += dt;
@@ -1300,7 +1348,8 @@ class NetClient extends NetConn {
       }
       for (const [k, o] of map) if (!seen.has(k)) { o.dispose(); map.delete(k); }
     };
-    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, sleep: r[8] & 32, armor: r[9], hook: r[10] || null }));
+    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, sleep: r[8] & 32, ride: r[8] & 64, armor: r[9], hook: r[10] || null }));
+    if (g.vehicles) g.vehicles.applySnapshot(m.v || []);
     sync(this.orbs, m.o || [], r => new OrbProxy(g, r[1], r[2], r[3], r[4]), (o, r) => o.target.set(r[1], r[2], r[3]));
     g.mobs.applySnapshot(m.m);
     sync(this.items, m.i, r => new ItemProxy(g, r[1], r[2], r[3], r[4], r[5]), (it, r) => { it.target.set(r[2], r[3], r[4]); if (it.kind === 'cloud') it.scale = r[5]; });
