@@ -848,6 +848,7 @@ class UI {
       else if (def.tool && def.tool.attack && !extra) extra = `채굴 속도 x${def.tool.speed} · 공격력 ${def.tool.attack}`;
       if (id === I.BONE_MEAL) extra = '잔디 블록에 우클릭: 풀과 꽃이 자람 · 작물에 우클릭: 빨리 자람';
       if (id === B.TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발';
+      if (id === B.MEGA_TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발 · 폭발력과 반경이 TNT의 1.5배';
       if (def.armor) extra = `방어 +${def.armor.def}${def.armor.tough ? `, 방어 강도 +${def.armor.tough}` : ''} · ${ARMOR_SLOT_NAMES[def.armor.slot]} · 들고 우클릭: 착용`;
       if (def.egg) extra = `블록에 우클릭: ${MOB_DEFS[def.egg].name} 소환`;
       if (def.tool && def.tool.type === 'hoe') extra = '잔디·흙에 우클릭: 경작지 만들기';

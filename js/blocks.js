@@ -45,6 +45,7 @@ const B = {
   RAIL_SLOPE: 191,                                             // + facing 0..3: rises towards that side
   RAIL_CURVE: 195,                                             // + 0..3: joins facing c and c + 1 (N-E, E-S, S-W, W-N)
   POWERED_RAIL: 199,                                           // + shape 0..5 (along Z, along X, rising towards facing 0..3) + 6 when off
+  MEGA_TNT: 211,
 };
 const SPAWNER_MOBS = ['zombie', 'skeleton', 'spider'];
 // facing: 0 = -Z (north), 1 = +X (east), 2 = +Z (south), 3 = -X (west)
@@ -522,12 +523,33 @@ PAINT.tntSide = (t, rng) => {
     cx += g[0].length + 1;
   }
 };
-PAINT.tntTop = (t, rng, bottom) => {
+PAINT.tntTop = (t, rng, bottom, c) => {
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
     const ring = (x % 4 === 0 || y % 4 === 0) ? 0.7 : 1;
-    t.set(x, y, vary([196, 46, 36], ring * (1 + (rng() - 0.5) * 0.1)));
+    t.set(x, y, vary(c || [196, 46, 36], ring * (1 + (rng() - 0.5) * 0.1)));
   }
   if (!bottom) { t.set(7, 7, [60, 60, 60]); t.set(8, 7, [60, 60, 60]); t.set(7, 8, [60, 60, 60]); t.set(8, 8, [90, 90, 90]); }
+};
+// mega TNT: dark sticks behind a yellow label that says MEGA over TNT, a yellow band around the top
+const MEGA_FONT = { M: ['#...#', '##.##', '#.#.#', '#...#', '#...#'], E: ['##', '#.', '##', '#.', '##'], G: ['###', '#..', '#.#', '#.#', '###'], A: ['###', '#.#', '###', '#.#', '#.#'] };
+PAINT.megaTntSide = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const label = y >= 2 && y < 15;
+    t.set(x, y, label ? vary([250, 204, 44], 1 + (rng() - 0.5) * 0.06) : vary([112, 20, 30], (x % 4 === 3 ? 0.72 : 1) * (1 + (rng() - 0.5) * 0.1)));
+  }
+  const write = (word, font, cx, cy, c) => {
+    for (const ch of word) {
+      const g = font[ch];
+      g.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '#') t.set(cx + x, cy + y, c); });
+      cx += g[0].length + 1;
+    }
+  };
+  write('MEGA', MEGA_FONT, 0, 3, [178, 24, 20]);
+  write('TNT', TNT_FONT, 2, 9, [26, 26, 26]);
+};
+PAINT.megaTntTop = (t, rng, bottom) => {
+  PAINT.tntTop(t, rng, bottom, [112, 20, 30]);
+  for (let k = 1; k < 15; k++) for (const [x, y] of [[k, 1], [k, 14], [1, k], [14, k]]) t.set(x, y, vary([250, 204, 44], 1 + (rng() - 0.5) * 0.08));
 };
 
 // fleecy wool: soft noise + curly darker strands (painted in colour c)
@@ -1216,6 +1238,9 @@ function buildAtlas() {
   addTile('rail_corner', PAINT.railCorner);
   addTile('powered_rail_on', (t, r) => PAINT.poweredRail(t, r, true));
   addTile('powered_rail_off', (t, r) => PAINT.poweredRail(t, r, false));
+  addTile('mega_tnt_side', PAINT.megaTntSide);
+  addTile('mega_tnt_top', (t, r) => PAINT.megaTntTop(t, r, false));
+  addTile('mega_tnt_bottom', (t, r) => PAINT.megaTntTop(t, r, true));
 
   const c = document.createElement('canvas');
   c.width = c.height = ATLAS_PX;
@@ -1333,7 +1358,10 @@ function initRegistry() {
   defBlock(B.DIAMOND_BLOCK, '다이아몬드 블록', { tiles: 'diamond_block', hardness: 5, tool: 'pickaxe', tier: 3, needsTool: true, mat: 'metal' });
   defBlock(B.STONE_BRICKS, '석재 벽돌', { tiles: 'stone_bricks', hardness: 1.5, tool: 'pickaxe', tier: 1, needsTool: true });
   for (const w of WOOL_COLORS) defBlock(w.id, w.name, { tiles: 'wool_' + w.id, hardness: 0.8, tool: 'shears', mat: 'cloth' });
-  defBlock(B.TNT, 'TNT', { tiles: { top: 'tnt_top', bottom: 'tnt_bottom', side: 'tnt_side' }, hardness: 0, mat: 'grass', blast: 0 });
+  // tnt: the power it explodes with. How far a blast breaks blocks and hurts, and how hard, all grow in step with it,
+  // so the mega TNT's 6 is half as much again as the 4 of plain TNT
+  defBlock(B.TNT, 'TNT', { tiles: { top: 'tnt_top', bottom: 'tnt_bottom', side: 'tnt_side' }, hardness: 0, mat: 'grass', blast: 0, tnt: 4 });
+  defBlock(B.MEGA_TNT, '메가 TNT', { tiles: { top: 'mega_tnt_top', bottom: 'mega_tnt_bottom', side: 'mega_tnt_side' }, hardness: 0, mat: 'grass', blast: 0, tnt: 6 });
   defBlock(B.FURNACE_LIT, '화로 (불 붙음)', { tiles: { top: 'furnace_top', bottom: 'furnace_top', side: 'furnace_side', front: 'furnace_front_lit' }, hardness: 3.5, tool: 'pickaxe', tier: 1, needsTool: true, drop: B.FURNACE, light: 13, hidden: true, blast: 3.5 });
   defBlock(B.FARMLAND, '경작지', { tiles: { top: 'farmland', bottom: 'dirt', side: 'dirt' }, hardness: 0.6, tool: 'shovel', mat: 'dirt', drop: B.DIRT, blast: 0.6 });
   const crops = [[B.WHEAT0, '밀', 'wheat', I.SEEDS], [B.CARROTS0, '당근', 'carrots', I.CARROT], [B.POTATOES0, '감자', 'potatoes', I.POTATO]];
@@ -1503,7 +1531,7 @@ function initRegistry() {
     tiles: 'spawner', opaque: false, cutout: true, hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, mat: 'metal', drop: null, spawner: 'mummy', tick: true, blast: 5, xp: [15, 43],
   });
   // what fire burns (TNT it lights instead)
-  for (const id of [B.PLANKS, B.LOG, B.LEAVES, B.BOOKSHELF, B.FENCE, B.CRAFTING_TABLE, B.TALL_GRASS, B.FLOWER_RED, B.FLOWER_YELLOW, B.TNT, B.DEAD_BUSH, ...WOOL_COLORS.map(w => w.id)]) B_FLAM[id] = 1;
+  for (const id of [B.PLANKS, B.LOG, B.LEAVES, B.BOOKSHELF, B.FENCE, B.CRAFTING_TABLE, B.TALL_GRASS, B.FLOWER_RED, B.FLOWER_YELLOW, B.TNT, B.MEGA_TNT, B.DEAD_BUSH, ...WOOL_COLORS.map(w => w.id)]) B_FLAM[id] = 1;
   for (let f = 0; f < 4; f++) B_FLAM[B.OAK_STAIRS + f] = 1;
   for (let k = 0; k < 8; k++) B_FLAM[B.BED + k] = 1;
   // silk touch keeps these as they are; fortune multiplies ore drops; xp: experience for mining them

@@ -1026,9 +1026,10 @@ class Game {
   // ---------- TNT ----------
   igniteTNT(x, y, z, fuse) {
     if (this.net && this.net.isClient) { this.net.send({ t: 'ignite', x, y, z }); return null; }
+    const id = this.world.getBlock(x, y, z);
     this.world.setBlock(x, y, z, B.AIR);
     this.onBlockRemoved(x, y, z, false);
-    const t = new PrimedTNT(this, x + 0.5, y, z + 0.5, fuse === undefined ? 4 : fuse);
+    const t = new PrimedTNT(this, x + 0.5, y, z + 0.5, fuse === undefined ? 4 : fuse, id);
     this.entities.push(t);
     return t;
   }
@@ -1568,7 +1569,7 @@ class Game {
   // flint and steel or a fire charge: lights TNT, a portal (inside an obsidian frame) or a fire
   useIgniter(hit, held) {
     const charge = held.id === I.FIRE_CHARGE;
-    if (hit.id === B.TNT) this.igniteTNT(hit.x, hit.y, hit.z);
+    if (isTNTBlock(hit.id)) this.igniteTNT(hit.x, hit.y, hit.z);
     else {
       let x = hit.x, y = hit.y, z = hit.z;
       if (!BLOCKS[hit.id].replaceable) { x += hit.nx; y += hit.ny; z += hit.nz; }
@@ -2711,7 +2712,7 @@ class Game {
   // fire eats a block (TNT goes off instead); the flames may stay where it was
   burnBlock(x, y, z, id) {
     const w = this.world;
-    if (id === B.TNT) { this.igniteTNT(x, y, z, 0.5 + Math.random()); return; }
+    if (isTNTBlock(id)) { this.igniteTNT(x, y, z, 0.5 + Math.random()); return; }
     w.setBlock(x, y, z, B.AIR);
     this.onBlockRemoved(x, y, z, false);
     const below = w.getBlock(x, y - 1, z);

@@ -9,7 +9,7 @@
 //  - room code (any web page, even a static one): browsers talk directly over WebRTC. The free PeerJS
 //    cloud server only introduces them; the host's game does the relay's routing itself.
 
-const NET_VERSION = 8;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves; 8: minecarts, boats
+const NET_VERSION = 9;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves; 8: minecarts, boats; 9: mega TNT
 const NET_MODES = { s: 'survival', c: 'creative', x: 'spectator' };
 const netMode = m => (m === 'creative' ? 'c' : m === 'spectator' ? 'x' : 's');
 const SNAP_HZ = 15, STATE_HZ = 20;
@@ -961,7 +961,7 @@ class NetHost extends NetConn {
         if (Array.isArray(a) && a.length >= 8) g.mobs.spawnArrow(a[0], a[1], a[2], a[3], a[4], a[5], true, Math.min(+a[6] || 2, 6), !!a[7], rp, { fire: !!a[8], punch: Math.min(2, a[9] | 0), noPickup: !!a[10] });
         break;
       }
-      case 'ignite': if (g.world.getBlock(m.x, m.y, m.z) === B.TNT) g.igniteTNT(m.x, m.y, m.z); break;
+      case 'ignite': if (isTNTBlock(g.world.getBlock(m.x, m.y, m.z))) g.igniteTNT(m.x, m.y, m.z); break;
       case 'egg':
         if (MOB_DEFS[m.type] && [m.x, m.y, m.z].every(Number.isFinite) && rp.pos.distanceTo(new THREE.Vector3(m.x, m.y, m.z)) < 12) g.mobs.spawnMob(m.type, m.x, m.y, m.z);
         break;
@@ -1082,7 +1082,7 @@ class NetHost extends NetConn {
     }
     for (const e of g.entities) {
       if (e.removed) continue;
-      if (e.isTNT) tnts.push([this.nid(e), r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), r2(e.fuse)]);
+      if (e.isTNT) tnts.push([this.nid(e), r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), r2(e.fuse), e.id]);
       else if (e.isOrb) orbs.push([this.nid(e), r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), e.value]);
       else if (e.stack || e.iconId) items.push([this.nid(e), e.iconId || e.stack.id, r2(e.pos.x), r2(e.pos.y), r2(e.pos.z), e.netScale || 0]);
     }
@@ -1354,7 +1354,7 @@ class NetClient extends NetConn {
     g.mobs.applySnapshot(m.m);
     sync(this.items, m.i, r => new ItemProxy(g, r[1], r[2], r[3], r[4], r[5]), (it, r) => { it.target.set(r[2], r[3], r[4]); if (it.kind === 'cloud') it.scale = r[5]; });
     sync(this.arrows, m.a, r => new ArrowProxy(g, r[1], r[2], r[3]), (a, r) => { a.target.set(r[1], r[2], r[3]); a.vel.set(r[4], r[5], r[6]); });
-    sync(this.tnts, m.n, r => { const t = new PrimedTNT(g, r[1], r[2], r[3], r[4]); t.netPos = t.pos.clone(); return t; }, (t, r) => { t.netPos.set(r[1], r[2], r[3]); t.fuse = r[4]; });
+    sync(this.tnts, m.n, r => { const t = new PrimedTNT(g, r[1], r[2], r[3], r[4], r[5]); t.netPos = t.pos.clone(); return t; }, (t, r) => { t.netPos.set(r[1], r[2], r[3]); t.fuse = r[4]; });
   }
 
   playerNames() { return [this.hostName, ...[...this.avatars.values()].map(a => a.name).filter(n => n !== this.hostName), this.name]; }

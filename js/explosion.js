@@ -43,16 +43,20 @@ function aabbMove(world, pos, hw, h, dx, dy, dz) {
   return { ground, ceil, hx, hz };
 }
 
+const isTNTBlock = id => id > 0 && !!BLOCKS[id].tnt;
+
 class PrimedTNT {
-  constructor(game, x, y, z, fuse) {
+  // id: the block that was lit (TNT or mega TNT)
+  constructor(game, x, y, z, fuse, id) {
     this.game = game;
     this.isTNT = true;
+    this.id = isTNTBlock(id) ? id : B.TNT;
     this.pos = new THREE.Vector3(x, y, z);   // bottom centre
     const a = Math.random() * Math.PI * 2;
     this.vel = new THREE.Vector3(Math.sin(a) * 0.4, 4, Math.cos(a) * 0.4);
     this.fuse = fuse;
     this.age = 0;
-    this.mesh = makeItemMesh(B.TNT, game.atlasTex);
+    this.mesh = makeItemMesh(this.id, game.atlasTex);
     this.flashMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false });
     this.flash = new THREE.Mesh(this.mesh.geometry, this.flashMat);
     this.flash.scale.setScalar(1.01);
@@ -78,7 +82,7 @@ class PrimedTNT {
     this.age += dt;
     this.fuse -= dt;
     if (this.fuse <= 0) {
-      explode(g, this.pos.x, this.pos.y + 0.06, this.pos.z, 4, 'tnt');
+      explode(g, this.pos.x, this.pos.y + 0.06, this.pos.z, BLOCKS[this.id].tnt, this.id === B.MEGA_TNT ? 'mega_tnt' : 'tnt');
       return false;
     }
     if (w.getChunk(Math.floor(this.pos.x) >> 4, Math.floor(this.pos.z) >> 4)) {
@@ -157,7 +161,7 @@ function explode(game, x, y, z, power, source, opts) {
     const l = d || 1;
     return { impact, nx: dx / l, ny: dy / l, nz: dz / l, dmg: Math.floor((impact * impact + impact) / 2 * 7 * R + 1) };
   };
-  const cause = { tnt: 'TNT에 날아갔습니다', creeper: 'X리퍼에게 폭파당했습니다', ghast: 'X스트의 화염구에 맞았습니다', bed: '침대가 폭발했습니다', crystal: 'X드 수정 폭발에 휘말렸습니다' }[source] || '폭발에 휘말렸습니다';
+  const cause = { tnt: 'TNT에 날아갔습니다', mega_tnt: '메가 TNT에 날아갔습니다', creeper: 'X리퍼에게 폭파당했습니다', ghast: 'X스트의 화염구에 맞았습니다', bed: '침대가 폭발했습니다', crystal: 'X드 수정 폭발에 휘말렸습니다' }[source] || '폭발에 휘말렸습니다';
   // players: this one and LAN friends (their own game applies the push and the damage)
   for (const p of game.allPlayers()) {
     const local = p === game.player;
@@ -194,16 +198,16 @@ function explode(game, x, y, z, power, source, opts) {
   const drops = new Map();
   const removed = [];
   for (const [bx, by, bz, id] of hit.values()) {
-    if (id === B.TNT) {
+    if (isTNTBlock(id)) {
       w.setBlock(bx, by, bz, B.AIR);
-      game.entities.push(new PrimedTNT(game, bx + 0.5, by, bz + 0.5, 0.5 + Math.random()));
+      game.entities.push(new PrimedTNT(game, bx + 0.5, by, bz + 0.5, 0.5 + Math.random(), id));
       continue;
     }
     game.removeContainer(bx, by, bz, id);
     w.setBlock(bx, by, bz, B.AIR);
     removed.push([bx, by, bz]);
     // TNT drops every block (like the original's modern rules); other blasts drop 1 / power
-    if (source === 'tnt' || Math.random() < 1 / power) {
+    if (source === 'tnt' || source === 'mega_tnt' || Math.random() < 1 / power) {
       for (const [did, n] of game.dropsFor(id, true)) {
         if (!drops.has(did)) drops.set(did, { n: 0, at: [] });
         const e = drops.get(did); e.n += n; e.at.push([bx, by, bz]);

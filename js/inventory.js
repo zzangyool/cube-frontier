@@ -157,6 +157,7 @@ function initRecipes() {
   shaped(I.SHEARS, 1, ['.#', '#.'], { '#': I.IRON_INGOT });
   shapeless(I.FLINT_AND_STEEL, 1, [I.IRON_INGOT, I.FLINT]);
   shaped(B.TNT, 1, ['GSG', 'SGS', 'GSG'], { G: I.GUNPOWDER, S: B.SAND });
+  shaped(B.MEGA_TNT, 1, ['GGG', 'GTG', 'GGG'], { G: I.GUNPOWDER, T: B.TNT });
   shaped(B.SANDSTONE, 1, ['##', '##'], { '#': B.SAND });
   shaped(B.STONE_BRICKS, 4, ['##', '##'], { '#': B.STONE });
   shaped(B.WOOL_WHITE, 1, ['##', '##'], { '#': I.STRING });
