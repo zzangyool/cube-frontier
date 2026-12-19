@@ -369,32 +369,79 @@ table.keys td:first-child { color: #ffe070; font-weight: 800; width: 40%; white-
 #travel-overlay { position: absolute; inset: 0; background: radial-gradient(ellipse at center, #3a0f5c 0%, #12041f 75%); display: flex; align-items: center; justify-content: center; }
 #travel-overlay div { font-size: 22px; font-weight: 800; color: #e8dcff; text-shadow: 2px 2px 0 #000; }
 
-/* ===== touch mode: a tablet with a keyboard and no mouse (touch.js) ===== */
+/* ===== touch mode: a tablet without a mouse; body.pad: without a keyboard too (touch.js) ===== */
 #touch-ui, #inv-close, .touch-only { display: none; }
 body.touch #touch-ui { display: block; }
 body.touch .touch-only { display: block; }
-body.touch .mouse-only { display: none; }
-.t-btn { position: absolute; pointer-events: auto; touch-action: none; cursor: pointer; }
-#t-pause { right: 10px; top: 8px; width: 46px; height: 46px; background: rgba(0, 0, 0, 0.4); border: 2px solid rgba(255, 255, 255, 0.6); }
+body.touch .mouse-only, body.pad .key-hint, body:not(.pad) .t-key { display: none; }
+/* sizes: the mouse buttons, jump, the small buttons, the joystick, the space beside them and below them */
+#hud { --t-big: 92px; --t-mid: 84px; --t-small: 56px; --t-stick: 156px; --t-gap: 8px; --t-edge: 20px; --t-low: 24px; }
+.t-btn {
+  position: relative; flex: none; pointer-events: auto; touch-action: none; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  background: rgba(0, 0, 0, 0.4); border: 2px solid rgba(255, 255, 255, 0.6);
+}
+.t-btn img { width: 26px; height: 26px; image-rendering: pixelated; pointer-events: none; filter: drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.7)); }
+.t-btn span { font-size: 11px; font-weight: 800; text-shadow: 1px 1px 0 #000; pointer-events: none; white-space: nowrap; }
+.t-btn.down { background: rgba(255, 255, 255, 0.3); border-color: #fff; transform: scale(0.93); }
+#t-top { position: absolute; right: 10px; top: 8px; display: flex; gap: 8px; }
+#t-top .t-btn { width: 46px; height: 46px; }
+body:not(.pad) #t-pad img { opacity: 0.45; }
 #t-pause::before, #t-pause::after { content: ''; position: absolute; top: 12px; width: 7px; height: 18px; background: #fff; box-shadow: 1px 1px 0 #000; }
 #t-pause::before { left: 11px; }
 #t-pause::after { right: 11px; }
-body.touch #mode-badge { right: 66px; top: 22px; }
-.t-round {
-  bottom: 24px; width: 92px; height: 92px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  background: rgba(0, 0, 0, 0.32); border: 3px solid rgba(255, 255, 255, 0.55); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+body.touch #mode-badge { right: 122px; top: 22px; }
+body.pad #mode-badge { right: 12px; top: 60px; }
+#t-right { position: absolute; right: var(--t-edge); bottom: var(--t-low); display: flex; flex-direction: column; align-items: flex-end; gap: var(--t-gap); }
+.t-row { display: flex; align-items: center; gap: var(--t-gap); }
+.t-small { width: var(--t-small); height: var(--t-small); border-radius: 10px; }
+.t-round { width: var(--t-big); height: var(--t-big); border-radius: 50%; background: rgba(0, 0, 0, 0.32); border: 3px solid rgba(255, 255, 255, 0.55); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
+.t-round img { width: 40px; height: 40px; }
+.t-round span { font-size: 12px; }
+.t-mid { width: var(--t-mid); height: var(--t-mid); }
+.t-mid img { width: 32px; height: 32px; }
+#hud.spectator .t-play { display: none; }
+/* the joystick: a finger may land a little outside the ring too */
+#t-stick {
+  position: absolute; left: var(--t-edge); bottom: var(--t-low); width: var(--t-stick); height: var(--t-stick); border-radius: 50%; pointer-events: auto; touch-action: none;
+  background: rgba(0, 0, 0, 0.28); border: 3px solid rgba(255, 255, 255, 0.5); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
 }
-.t-round img { width: 40px; height: 40px; image-rendering: pixelated; pointer-events: none; }
-.t-round span { font-size: 12px; font-weight: 800; text-shadow: 1px 1px 0 #000; pointer-events: none; white-space: nowrap; }
-.t-round.down { background: rgba(255, 255, 255, 0.3); border-color: #fff; transform: scale(0.93); }
-#t-use { right: 20px; }
-#t-attack { right: 126px; }
-#hud.spectator .t-round { display: none; }
+#t-stick::before { content: ''; position: absolute; inset: -23px; border-radius: 50%; }
+#t-knob {
+  position: absolute; left: 29%; top: 29%; width: 42%; height: 42%; border-radius: 50%; pointer-events: none;
+  background: rgba(255, 255, 255, 0.5); border: 3px solid rgba(255, 255, 255, 0.8); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+}
+#t-stick.down #t-knob { background: rgba(255, 255, 255, 0.75); }
+#t-stick.run { border-color: #ffe070; }
+#t-stick.run #t-knob { background: rgba(255, 224, 112, 0.8); border-color: #ffe070; }
+/* the chat stays clear of the joystick, and is typed at the top: the on-screen keyboard covers the bottom */
+body.pad #chat-wrap { bottom: calc(var(--t-low) + var(--t-stick) + 12px); }
+body.pad #chat-wrap.typing { top: 8px; bottom: auto; flex-direction: column-reverse; }
 /* narrow screens: above the hotbar, not beside it */
-@media (max-width: 860px) { .t-round { bottom: 150px; } }
+@media (max-width: 880px) {
+  #hud { --t-low: 150px; }
+  body.pad #boss-bar { top: 62px; }
+}
+/* phones, held upright and on their side */
+@media (max-width: 480px) {
+  #hud { --t-big: 72px; --t-mid: 66px; --t-small: 46px; --t-stick: 126px; --t-gap: 6px; --t-edge: 12px; --t-low: 132px; }
+  body.touch #bottom-hud { transform: translateX(-50%) scale(0.84); transform-origin: 50% 100%; }
+  body.pad #chat-wrap.typing { top: 62px; }
+}
+@media (max-height: 500px) {
+  #hud { --t-big: 66px; --t-mid: 62px; --t-small: 44px; --t-stick: 122px; --t-gap: 6px; --t-edge: 14px; --t-low: 12px; }
+  body.touch #bottom-hud { transform: translateX(-50%) scale(0.8); transform-origin: 50% 100%; }
+  .t-round img { width: 28px; height: 28px; }
+  .t-round span { font-size: 10px; }
+}
+@media (max-width: 480px), (max-height: 500px) {
+  .t-small img { width: 20px; height: 20px; }
+  .t-small span { font-size: 9px; }
+}
 body.touch #hotbar { pointer-events: auto; touch-action: none; }
 /* inventory: slots take drags and long presses; the lists still scroll by swiping */
-#screen-inventory .slot, #screen-inventory .book-btn, #screen-inventory .ench-opt, #inv-close { touch-action: none; }
+#screen-inventory .slot, #screen-inventory .book-btn, #screen-inventory .ench-opt, #inv-quick, #inv-close { touch-action: none; }
+#inv-quick { margin-left: auto; padding: 9px 12px; font-size: 13px; font-weight: 800; color: #3f3f3f; cursor: pointer; background: #b0b0b0; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
+#inv-quick.on { background: #8fc77a; }
 #screen-inventory .creative-grid .slot { touch-action: pan-y; }
 body.touch #inv-close {
   display: flex; align-items: center; justify-content: center; position: absolute; right: 6px; top: 6px; width: 34px; height: 34px; z-index: 2;

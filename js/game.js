@@ -1129,10 +1129,8 @@ class Game {
       else if (code === 'KeyT' || code === 'Enter') { e.preventDefault(); this.openChat(); }
       else if (code === 'Slash' || code === 'NumpadDivide') { e.preventDefault(); this.openChat('/'); }
       else if (code === 'KeyF' && this.mode === 'creative') this.toggleFly();
-      else if (code === 'Space' && this.mode === 'creative') {
-        const now = performance.now();
-        if (now - this.lastSpace < 300) { this.toggleFly(); this.lastSpace = 0; } else this.lastSpace = now;
-      } else if (code === 'Escape' && (!this.locked || this.noLock || this.touch.on)) this.pause();
+      else if (code === 'Space') this.tapJump();
+      else if (code === 'Escape' && (!this.locked || this.noLock || this.touch.on)) this.pause();
     } else if (st === 'chat') {
       if (code === 'Escape') this.closeChat('');   // chat box lost focus
     } else if (st === 'inventory') {
@@ -1181,6 +1179,13 @@ class Game {
     this.lateUp[button] = false;
     if (button === 0) this.mouse.left = false;
     if (button === 2) { this.mouse.right = false; this.eatTimer = 0; if (this.bowCharge > 0) this.releaseBow(); }
+  }
+
+  // jump pressed (the key or the touch button): twice quickly in creative turns flying on and off
+  tapJump() {
+    if (this.mode !== 'creative') return;
+    const now = performance.now();
+    if (now - this.lastSpace < 300) { this.toggleFly(); this.lastSpace = 0; } else this.lastSpace = now;
   }
 
   toggleFly() {
@@ -2022,7 +2027,9 @@ class Game {
     p.flying = false; p.sprinting = false; p.fallPeak = null;
     this.seatPlayer();
     Sound.place(v.kind === 'boat' ? 'wood' : 'metal');
-    this.ui.toast(v.kind === 'boat' ? '보트: W/S 노 젓기 · A/D 방향 바꾸기 · Shift 내리기' : '마인카트: W 출발 · Shift 내리기');
+    const boat = v.kind === 'boat';
+    if (this.touch.padOn) this.ui.toast(boat ? '보트: 조이스틱으로 노 젓기·방향 바꾸기 · 내리기 버튼' : '마인카트: 조이스틱을 앞으로 밀어 출발 · 내리기 버튼');
+    else this.ui.toast(boat ? '보트: W/S 노 젓기 · A/D 방향 바꾸기 · Shift 내리기' : '마인카트: W 출발 · Shift 내리기');
   }
 
   // get off. gone: the vehicle broke or vanished; stay: leave the player where they are (a teleport, death)
@@ -2565,10 +2572,10 @@ class Game {
       this.travelWait = ready ? 0 : this.travelWait + dt;
       if (ready && st !== 'dead') {
         const k = this.keys;
-        const input = st === 'playing' ? {
+        const input = st === 'playing' ? this.touch.addInput({
           forward: k.KeyW || k.ArrowUp, back: k.KeyS || k.ArrowDown, left: k.KeyA || k.ArrowLeft, right: k.KeyD || k.ArrowRight,
           jump: k.Space, sprint: (this.wSprint && k.KeyW) || ((k.ShiftLeft || k.ShiftRight) && !p.flying), down: k.ShiftLeft || k.ShiftRight || k.KeyC,
-        } : {};
+        }) : {};
         if (p.sleep) {
           // lying in bed: moving gets the player up
           if (this.riding) this.dismount(false, true);

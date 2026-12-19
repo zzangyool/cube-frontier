@@ -177,10 +177,11 @@ class Player {
     if (input.back) fwd -= 1;
     if (input.right) str += 1;
     if (input.left) str -= 1;
+    if (input.stick) { fwd = input.stick.y; str = input.stick.x; }   // the touch joystick: any direction, and any speed up to walking
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     let wx = -sy * fwd + cy * str, wz = -cy * fwd - sy * str;
     const len = Math.hypot(wx, wz);
-    if (len > 0) { wx /= len; wz /= len; }
+    if (len > 1) { wx /= len; wz /= len; }
 
     const canSprint = creative || this.hunger > 6;
     this.sprinting = !!input.sprint && fwd > 0 && canSprint && !(this.inWater && !this.flying);

@@ -25,7 +25,7 @@
     <div id="mode-badge"></div>
     <div id="boss-bar" class="hidden"><div id="boss-name"></div><div class="boss-track"><div id="boss-fill"></div></div></div>
     <div id="toast"></div>
-    <div id="chat-wrap"><div id="chat"></div><div id="chat-suggest" class="hidden"></div><input id="chat-input" class="hidden" type="text" maxlength="120" placeholder="메시지를 입력하고 Enter (/: 명령어, ESC: 취소)"></div>
+    <div id="chat-wrap"><div id="chat"></div><div id="chat-suggest" class="hidden"></div><input id="chat-input" class="hidden" type="text" maxlength="120" enterkeyhint="send" placeholder="메시지를 입력하고 Enter (/: 명령어, ESC: 취소)"></div>
     <div id="item-name"></div>
     <div id="bottom-hud">
       <div id="ammo" class="hidden"></div>
@@ -42,11 +42,34 @@
       <div id="xp-row"><div id="xp-bar"><div id="xp-fill"></div></div><div id="xp-level"></div></div>
       <div id="hotbar"></div>
     </div>
-    <!-- touch mode (no mouse): pause, and the left / right mouse buttons -->
+    <!-- touch mode (no mouse): pause, and the left / right mouse buttons; t-key: the pad, which stands in for the keyboard;
+         t-play: not for spectators -->
     <div id="touch-ui">
-      <div id="t-pause" class="t-btn" role="button" aria-label="일시정지"></div>
-      <div id="t-attack" class="t-btn t-round"></div>
-      <div id="t-use" class="t-btn t-round"></div>
+      <div id="t-top">
+        <div id="t-mode" class="t-btn t-key" role="button" aria-label="게임 모드 변경"></div>
+        <div id="t-chat" class="t-btn t-key" role="button" aria-label="채팅"></div>
+        <div id="t-pad" class="t-btn" role="button" aria-label="화면 조이스틱 표시 / 숨기기"></div>
+        <div id="t-pause" class="t-btn" role="button" aria-label="일시정지"></div>
+      </div>
+      <div id="t-stick" class="t-key"><div id="t-knob"></div></div>
+      <div id="t-right">
+        <div class="t-row t-key t-play">
+          <div id="t-pick" class="t-btn t-small" role="button"></div>
+          <div id="t-prev" class="t-btn t-small" role="button"></div>
+          <div id="t-next" class="t-btn t-small" role="button"></div>
+          <div id="t-drop" class="t-btn t-small" role="button"></div>
+          <div id="t-inv" class="t-btn t-small" role="button"></div>
+        </div>
+        <div class="t-row t-key">
+          <div id="t-fly" class="t-btn t-small" role="button"></div>
+          <div id="t-down" class="t-btn t-round t-mid" role="button"></div>
+          <div id="t-jump" class="t-btn t-round t-mid" role="button"></div>
+        </div>
+        <div class="t-row t-play">
+          <div id="t-attack" class="t-btn t-round" role="button"></div>
+          <div id="t-use" class="t-btn t-round" role="button"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -179,17 +202,23 @@
         <tr><td>F3</td><td>디버그 정보</td></tr>
         <tr><td>ESC</td><td>일시정지 메뉴</td></tr>
       </table>
-      <h3 class="keys-sub">마우스 없이 (태블릿 + 키보드)</h3>
+      <h3 class="keys-sub">터치로 플레이 (태블릿)</h3>
       <table class="keys">
+        <tr><td>왼쪽 아래 조이스틱</td><td>이동 · 앞으로 원 밖까지 밀기: 달리기(빠른 비행)</td></tr>
         <tr><td>화면 스와이프</td><td>시점 회전</td></tr>
-        <tr><td>오른쪽 아래 왼쪽 버튼</td><td>좌클릭: 블록 파괴(누르고 있기) · 공격 · 권총 발사</td></tr>
-        <tr><td>오른쪽 아래 오른쪽 버튼</td><td>우클릭: 설치 · 사용 · 먹기 · 활 당기기 · 권총 조준(누르고 있기)</td></tr>
+        <tr><td>부수기</td><td>좌클릭: 블록 파괴(누르고 있기) · 공격 · 권총 발사</td></tr>
+        <tr><td>놓기·사용</td><td>우클릭: 설치 · 사용 · 먹기 · 활 당기기 · 권총 조준(누르고 있기)</td></tr>
         <tr><td>버튼을 누른 채 끌기</td><td>누른 채로 시점 회전 (캐면서 조준, 활 조준)</td></tr>
-        <tr><td>핫바 탭</td><td>핫바 슬롯 선택</td></tr>
-        <tr><td>오른쪽 위 ❚❚</td><td>일시정지 메뉴 (ESC 키가 없는 키보드)</td></tr>
+        <tr><td>점프</td><td>점프 / 수영 / (비행 중) 상승 · (크리에이티브) 두 번: 비행 켜기/끄기</td></tr>
+        <tr><td>하강 · 내리기</td><td>(비행 중) 하강 · (마인카트·보트) 내리기</td></tr>
+        <tr><td>핫바 탭 / 이전 칸 · 다음 칸</td><td>핫바 슬롯 선택</td></tr>
+        <tr><td>인벤토리 / 버리기</td><td>인벤토리 열기 / 1개 버리기(길게 누르기: 전부)</td></tr>
+        <tr><td>비행 / 선택</td><td>(크리에이티브) 비행 켜기/끄기 / 바라보는 블록 선택</td></tr>
+        <tr><td>오른쪽 위 버튼</td><td>게임 모드 · 채팅 · 조이스틱 표시/숨기기 · 일시정지 ❚❚</td></tr>
+        <tr><td>키보드로 움직이면</td><td>조이스틱과 키 대신 쓰는 버튼이 숨겨집니다</td></tr>
         <tr><td>인벤토리: 탭</td><td>집기/놓기 (좌클릭)</td></tr>
         <tr><td>인벤토리: 길게 누르기</td><td>반 나누기/하나 놓기 (우클릭)</td></tr>
-        <tr><td>인벤토리: 끌어서 놓기</td><td>아이템 옮기기 · Shift+탭: 빠른 이동 · ✕: 닫기</td></tr>
+        <tr><td>인벤토리: 끌어서 놓기</td><td>아이템 옮기기 · 빠른 이동 버튼을 켜고 탭: 빠른 이동 · ✕: 닫기</td></tr>
       </table>
       <div class="row-btns"><button class="btn" data-action="back-title">뒤로</button></div>
     </div>
@@ -244,7 +273,7 @@
       <input id="book-search" type="text" placeholder="검색...">
       <label class="book-filter"><input type="checkbox" id="book-craftable"> 제작 가능한 것만 보기</label>
       <div id="book-list"></div>
-      <div class="inv-help">클릭(탭): 가진 재료를 칸에 자동 배치<br>Shift+클릭: 가능한 만큼 배치<br>재료가 부족하면 필요한 배치가 흐리게 표시됩니다</div>
+      <div class="inv-help">클릭(탭): 가진 재료를 칸에 자동 배치<br>Shift+클릭(빠른 이동+탭): 가능한 만큼 배치<br>재료가 부족하면 필요한 배치가 흐리게 표시됩니다</div>
     </div>
     <div class="inv-window">
       <div id="inv-close" title="닫기">✕</div>
@@ -261,8 +290,8 @@
         <div class="inv-gap"></div>
         <div id="inv-hotbar" class="slot-grid"></div>
         <div class="inv-help mouse-only">클릭: 집기/놓기 · 우클릭: 반 나누기/하나 놓기 · Shift+클릭: 빠른 이동</div>
-        <div class="inv-help touch-only">탭: 집기/놓기 · 길게 누르기: 반 나누기/하나 놓기 · 끌어서 옮기기 · Shift+탭: 빠른 이동</div>
-        <div class="trash-row"><div id="inv-trash" class="slot trash" title="버리기">✕</div><span>아이템을 여기에 놓으면 버립니다</span></div>
+        <div class="inv-help touch-only">탭: 집기/놓기 · 길게 누르기: 반 나누기/하나 놓기 · 끌어서 옮기기 · 빠른 이동 버튼을 켜고 탭(또는 Shift+탭): 빠른 이동</div>
+        <div class="trash-row"><div id="inv-trash" class="slot trash" title="버리기">✕</div><span>아이템을 여기에 놓으면 버립니다</span><div id="inv-quick" class="touch-only" role="button">빠른 이동</div></div>
       </div>
     </div>
     </div>

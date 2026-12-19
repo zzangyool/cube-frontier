@@ -75,7 +75,7 @@ class UI {
   // mode badge; spectators see no hotbar, bars or crosshair
   updateModeUI() {
     const m = this.g.mode;
-    $('mode-badge').textContent = (MODE_NAMES[m] || '') + '  (G: 모드 변경)';
+    $('mode-badge').innerHTML = `${MODE_NAMES[m] || ''}<span class="key-hint"> (G: 모드 변경)</span>`;
     $('hud').classList.toggle('spectator', m === 'spectator');
     this.lastStatus = '';
   }
@@ -427,9 +427,11 @@ class UI {
     const input = $('chat-input');
     input.classList.toggle('hidden', !on);
     $('chat').classList.toggle('open', on);
+    $('chat-wrap').classList.toggle('typing', on);
     this.tab = null;
     if (on) {
       this.histI = this.chatHist.length; this.histDraft = '';
+      input.placeholder = this.g.touch.padOn ? '메시지 (/: 명령어, 화면 탭: 취소)' : '메시지를 입력하고 Enter (/: 명령어, ESC: 취소)';
       // focus at once (the opening key's default is prevented), so fast typing right after "/" isn't lost
       input.value = prefix || '';
       input.focus();
@@ -716,6 +718,7 @@ class UI {
     else if (bk) this.onBookClick(+bk.dataset.book, shift);
     else if (t.closest('#book-btn')) { Sound.click(); this.bookOpen = !this.bookOpen; this.renderBook(); this.fitInventory(); }
     else if (t.id === 'inv-trash') { if (this.cursor) { this.cursor = null; Sound.click(); this.renderCursor(); } }
+    else if (t.closest('#inv-quick')) { Sound.click(); this.setQuick(!this.quick); }
     else if (t.closest('#inv-close')) { Sound.click(); this.g.closeInventory(); }
     else if (t === scr && this.cursor) {
       // click outside the window: throw the held stack
@@ -727,9 +730,9 @@ class UI {
   // ----- the inventory by touch -----
   // A tap clicks (when the finger lifts), holding still on a slot clicks with the right button (half a stack / one item),
   // and dragging a stack out of a slot picks it up and puts it down in the slot where the finger lifts.
-  // Shift on the keyboard with a tap: quick move. Lists (all items, recipes, trades) scroll by swiping.
+  // Shift on the keyboard with a tap, or the quick move button switched on: quick move. Lists (all items, recipes, trades) scroll by swiping.
   bindInventoryTouch(scr) {
-    const HIT = '[data-slot],[data-cid],[data-book],[data-eopt],[data-trade],#book-btn,#inv-trash,#inv-close';
+    const HIT = '[data-slot],[data-cid],[data-book],[data-eopt],[data-trade],#book-btn,#inv-trash,#inv-quick,#inv-close';
     const HOLD_MS = 450, MOVE = 10;
     const at = (e, sel) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.closest(sel); };
     const slotAt = e => at(e, '[data-slot]');
@@ -775,7 +778,7 @@ class UI {
       clearTimeout(this.tipTimer);
       this.tipTimer = setTimeout(() => { if (!this.tp) $('tooltip').classList.add('hidden'); }, 1200);
       if (cancel || this.g.state !== 'inventory') return;   // cancelled: the list scrolled
-      if (!tp.moved) { if (!tp.held && tp.el) this.invClick(tp.el, 0, tp.shift || e.shiftKey || this.g.touch.shift); return; }
+      if (!tp.moved) { if (!tp.held && tp.el) this.invClick(tp.el, 0, tp.shift || e.shiftKey || this.g.touch.shift || this.quick); return; }
       // lifted after a drag: put the stack down here
       const over = slotAt(e);
       if (over && this.cursor && (tp.drag || over !== tp.src)) this.invClick(over, 0, false);
@@ -783,6 +786,9 @@ class UI {
     window.addEventListener('pointerup', e => end(e, false));
     window.addEventListener('pointercancel', e => end(e, true));
   }
+
+  // the quick move button: while it's on, a tap does what Shift+click does
+  setQuick(on) { this.quick = on; $('inv-quick').classList.toggle('on', on); }
 
   // the held stack floats just above the finger, where it can be seen
   touchPoint(x, y) {
@@ -917,6 +923,7 @@ class UI {
   openInventory(kind, data, pos) {
     const g = this.g, creative = g.mode === 'creative';
     this.cursor = null; this.ghost = null;
+    this.setQuick(false);
     this.kind = ['table', 'furnace', 'chest', 'enchant', 'trade'].includes(kind) ? kind : (creative ? 'creative' : 'player');
     this.size = this.kind === 'table' ? 3 : this.kind === 'player' ? 2 : 0;
     this.grid = this.size ? new Array(this.size * this.size).fill(null) : null;
