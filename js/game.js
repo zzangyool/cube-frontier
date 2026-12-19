@@ -2028,7 +2028,7 @@ class Game {
     this.seatPlayer();
     Sound.place(v.kind === 'boat' ? 'wood' : 'metal');
     const boat = v.kind === 'boat';
-    if (this.touch.padOn) this.ui.toast(boat ? '보트: 조이스틱으로 노 젓기·방향 바꾸기 · 내리기 버튼' : '마인카트: 조이스틱을 앞으로 밀어 출발 · 내리기 버튼');
+    if (this.touch.on) this.ui.toast(boat ? '보트: 조이스틱으로 노 젓기·방향 바꾸기 · 내리기 버튼' : '마인카트: 조이스틱을 앞으로 밀어 출발 · 내리기 버튼');
     else this.ui.toast(boat ? '보트: W/S 노 젓기 · A/D 방향 바꾸기 · Shift 내리기' : '마인카트: W 출발 · Shift 내리기');
   }
 

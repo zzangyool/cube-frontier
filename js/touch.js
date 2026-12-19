@@ -1,13 +1,13 @@
 'use strict';
-// ===== Touch controls: play on a tablet, with or without a keyboard =====
+// ===== Touch controls: play on a tablet or a phone =====
+// There are two ways to play: with a keyboard and a mouse (game.js), or by touch alone, with what is on the screen here.
 // Touch mode turns on at the first touch (or at once on a device whose only pointer is a finger) and off again when a
 // mouse button is pressed. In touch mode there is no pointer lock: swiping the screen turns the view, and two buttons at
 // the bottom right do what the mouse buttons do (hold them to keep the button pressed). A finger on one of them can still
 // slide to turn the view, so a block can be mined or the bow aimed with one finger. The hotbar can be tapped, and a pause
 // button sits at the top right.
-// The pad stands in for the keyboard: a joystick at the bottom left walks, and more buttons at the bottom right jump, fly,
-// open the inventory, change the hotbar slot and drop items. It hides as soon as a real keyboard walks or jumps; the
-// button next to pause brings it back. The inventory's own touch handling is in ui.js.
+// A joystick at the bottom left walks, and more buttons at the bottom right jump, fly, open the inventory, change the
+// hotbar slot and drop items. The inventory's own touch handling is in ui.js.
 
 const TOUCH_TURN = 4.2;     // radians turned by a swipe across the longer side of the screen (at sensitivity 1)
 const TOUCH_SLOP = 8;       // px a finger on a button may wobble before it starts turning the view
@@ -16,7 +16,6 @@ const TOUCH_SLIP = 44;      // px a finger may slide off before its tap no longe
 const STICK_DEAD = 0.18;    // the joystick, in parts of its travel: how far it may move before the player walks,
 const STICK_RUN = 1.6;      // how far forward a finger goes (past the rim) to start running,
 const STICK_WALK = 1.25;    // and how far back it comes to walk again
-const PAD_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];   // using these hides the pad
 
 const TOUCH_GLYPHS = {
   up: ['................', '.......ww.......', '......wwww......', '.....wwwwww.....', '....wwwwwwww....', '...wwwwwwwwww...', '..wwwwwwwwwwww..',
@@ -37,9 +36,6 @@ const TOUCH_GLYPHS = {
   mode: ['................', '.........w......', '.........ww.....', '..wwwwwwwwww....', '..wwwwwwwwwww...', '..wwwwwwwwww....', '.........ww.....',
     '.........w......', '......w.........', '.....ww.........', '....wwwwwwwwww..', '...wwwwwwwwwww..', '....wwwwwwwwww..', '.....ww.........',
     '......w.........', '................'],
-  pad: ['................', '................', '................', '...wwww..wwww...', '..wwwwwwwwwwww..', '.wwwdwwwwwwdwww.', '.wwdddwwwwdwdww.',
-    '.wwwdwwwwwwdwww.', '.wwwwwwwwwwwwww.', '.wwwwwwwwwwwwww.', '.wwww......wwww.', '.www........www.', '..w..........w..', '................',
-    '................', '................'],
 };
 TOUCH_GLYPHS.down = [...TOUCH_GLYPHS.up].reverse();
 TOUCH_GLYPHS.next = TOUCH_GLYPHS.prev.map(r => [...r].reverse().join(''));
@@ -48,8 +44,6 @@ class TouchControls {
   constructor(game) {
     this.g = game;
     this.on = false;
-    this.pad = true;          // the joystick and the buttons that stand in for keys are shown (in touch mode)
-    this.shift = false;       // Shift held on the keyboard (for Shift+tap in the inventory)
     // fingers: pointerId -> { x, y, x0, y0, el, act, turning, ... }. el: the button it's on (null: the screen), act: what
     // that does (see bind), turning: it turns the view, stick: the joystick's centre and travel when it's on that
     this.ptrs = new Map();
@@ -81,7 +75,6 @@ class TouchControls {
     face('t-inv', ICON_URL[B.CHEST], '인벤토리');
     face('t-mode', glyph('mode'));
     face('t-chat', glyph('chat'));
-    face('t-pad', glyph('pad'));
     this.bind('t-fly', { tap: () => g.toggleFly() });
     this.bind('t-pick', { tap: () => g.pickBlock() });
     this.bind('t-prev', { tap: () => g.selectSlot((g.inventory.selected + 8) % 9) });
@@ -90,8 +83,6 @@ class TouchControls {
     this.bind('t-inv', { tap: () => { Sound.click(); g.openInventory(null); } });
     this.bind('t-mode', { tap: () => { Sound.click(); g.cycleMode(); } });
     this.bind('t-chat', { tap: () => g.openChat() });   // (when the finger lifts: only then may a page bring up the on-screen keyboard)
-    this.bind('t-pad', { tap: () => { Sound.click(); this.setPad(!this.pad); } });
-    // (not a <button>: one that kept focus would be pressed again by Space, the jump key)
     this.bind('t-pause', { down: () => { Sound.click(); g.pause(); } });
 
     // the joystick
@@ -122,29 +113,17 @@ class TouchControls {
       if (e.pointerType === 'mouse') { if (this.on) this.setOn(false); }
       else if (!this.on) this.setOn(true);
     }, true);
-    const shiftKey = e => { if (e.key === 'Shift') this.shift = e.type === 'keydown'; };
-    window.addEventListener('keydown', shiftKey);
-    window.addEventListener('keyup', shiftKey);
-    window.addEventListener('keydown', e => {
-      if (!this.padOn || g.state !== 'playing' || e.repeat || !PAD_KEYS.includes(e.code)) return;
-      this.setPad(false);
-      g.ui.toast('키보드를 써서 화면 조이스틱을 숨겼습니다 (오른쪽 위 버튼: 다시 표시)');
-    });
-    window.addEventListener('blur', () => { this.shift = false; this.drop(); });
+    window.addEventListener('blur', () => this.drop());
 
     // ?touch forces it on (for testing); a device with only a touch screen starts in touch mode
     const coarseOnly = navigator.maxTouchPoints > 0 && window.matchMedia && !window.matchMedia('(any-pointer: fine)').matches;
     if (new URLSearchParams(location.search).has('touch') || coarseOnly) this.setOn(true);
   }
 
-  // is the pad on the screen?
-  get padOn() { return this.on && this.pad; }
-
   setOn(on) {
     if (this.on === on) return;
     this.on = on;
     document.body.classList.toggle('touch', on);
-    this.setPad(this.pad);
     const g = this.g;
     if (on) {
       // the game has the input without pointer lock now
@@ -157,11 +136,6 @@ class TouchControls {
       if (g.state === 'playing' && !g.noLock && !document.pointerLockElement) { g.locked = false; g.ui.clickToPlay(true); }
     }
     if (g.ui.fitInventory) g.ui.fitInventory();
-  }
-
-  setPad(pad) {
-    this.pad = pad;
-    document.body.classList.toggle('pad', this.padOn);
   }
 
   // ---------- fingers ----------
@@ -262,7 +236,7 @@ class TouchControls {
   }
 
   // ---------- every frame / tick ----------
-  // what the pad asks for, added to what the keys do (called by every tick)
+  // what the joystick and the buttons ask for, as the keys would (called by every tick)
   addInput(input) {
     const k = this.stick, d = Math.hypot(k.x, k.y);
     if (d > 0) {
@@ -282,7 +256,7 @@ class TouchControls {
   update() {
     const g = this.g;
     if (this.ptrs.size && g.state !== 'playing') this.drop();
-    if (!this.padOn) return;
+    if (!this.on) return;
     // the buttons that are only there when they do something
     const ride = !!g.riding, fly = g.player.flying, creative = g.mode === 'creative', key = `${ride}|${fly}|${creative}`;
     if (key === this._key) return;

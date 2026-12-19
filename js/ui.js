@@ -75,7 +75,7 @@ class UI {
   // mode badge; spectators see no hotbar, bars or crosshair
   updateModeUI() {
     const m = this.g.mode;
-    $('mode-badge').innerHTML = `${MODE_NAMES[m] || ''}<span class="key-hint"> (G: 모드 변경)</span>`;
+    $('mode-badge').innerHTML = `${MODE_NAMES[m] || ''}<span class="mouse-only"> (G: 모드 변경)</span>`;
     $('hud').classList.toggle('spectator', m === 'spectator');
     this.lastStatus = '';
   }
@@ -431,7 +431,7 @@ class UI {
     this.tab = null;
     if (on) {
       this.histI = this.chatHist.length; this.histDraft = '';
-      input.placeholder = this.g.touch.padOn ? '메시지 (/: 명령어, 화면 탭: 취소)' : '메시지를 입력하고 Enter (/: 명령어, ESC: 취소)';
+      input.placeholder = this.g.touch.on ? '메시지 (/: 명령어, 화면 탭: 취소)' : '메시지를 입력하고 Enter (/: 명령어, ESC: 취소)';
       // focus at once (the opening key's default is prevented), so fast typing right after "/" isn't lost
       input.value = prefix || '';
       input.focus();
@@ -730,7 +730,7 @@ class UI {
   // ----- the inventory by touch -----
   // A tap clicks (when the finger lifts), holding still on a slot clicks with the right button (half a stack / one item),
   // and dragging a stack out of a slot picks it up and puts it down in the slot where the finger lifts.
-  // Shift on the keyboard with a tap, or the quick move button switched on: quick move. Lists (all items, recipes, trades) scroll by swiping.
+  // With the quick move button switched on, a tap is a quick move. Lists (all items, recipes, trades) scroll by swiping.
   bindInventoryTouch(scr) {
     const HIT = '[data-slot],[data-cid],[data-book],[data-eopt],[data-trade],#book-btn,#inv-trash,#inv-quick,#inv-close';
     const HOLD_MS = 450, MOVE = 10;
@@ -743,7 +743,7 @@ class UI {
       e.preventDefault();
       const el = e.target.closest(HIT) || (e.target === scr ? scr : null);
       const src = el && (el.dataset.slot !== undefined || el.dataset.cid !== undefined) ? el : null;   // can be held or dragged from
-      const tp = this.tp = { id: e.pointerId, x0: e.clientX, y0: e.clientY, el, src, shift: e.shiftKey, moved: false, held: false, drag: false };
+      const tp = this.tp = { id: e.pointerId, x0: e.clientX, y0: e.clientY, el, src, moved: false, held: false, drag: false };
       if (src) tp.timer = setTimeout(() => {
         if (this.tp !== tp || tp.moved || this.g.state !== 'inventory') return;
         tp.held = true;
@@ -778,7 +778,7 @@ class UI {
       clearTimeout(this.tipTimer);
       this.tipTimer = setTimeout(() => { if (!this.tp) $('tooltip').classList.add('hidden'); }, 1200);
       if (cancel || this.g.state !== 'inventory') return;   // cancelled: the list scrolled
-      if (!tp.moved) { if (!tp.held && tp.el) this.invClick(tp.el, 0, tp.shift || e.shiftKey || this.g.touch.shift || this.quick); return; }
+      if (!tp.moved) { if (!tp.held && tp.el) this.invClick(tp.el, 0, this.quick); return; }
       // lifted after a drag: put the stack down here
       const over = slotAt(e);
       if (over && this.cursor && (tp.drag || over !== tp.src)) this.invClick(over, 0, false);

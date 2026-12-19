@@ -369,11 +369,11 @@ table.keys td:first-child { color: #ffe070; font-weight: 800; width: 40%; white-
 #travel-overlay { position: absolute; inset: 0; background: radial-gradient(ellipse at center, #3a0f5c 0%, #12041f 75%); display: flex; align-items: center; justify-content: center; }
 #travel-overlay div { font-size: 22px; font-weight: 800; color: #e8dcff; text-shadow: 2px 2px 0 #000; }
 
-/* ===== touch mode: a tablet without a mouse; body.pad: without a keyboard too (touch.js) ===== */
+/* ===== playing by touch: a tablet or a phone (touch.js) ===== */
 #touch-ui, #inv-close, .touch-only { display: none; }
 body.touch #touch-ui { display: block; }
 body.touch .touch-only { display: block; }
-body.touch .mouse-only, body.pad .key-hint, body:not(.pad) .t-key { display: none; }
+body.touch .mouse-only { display: none; }
 /* sizes: the mouse buttons, jump, the small buttons, the joystick, the space beside them and below them */
 #hud { --t-big: 92px; --t-mid: 84px; --t-small: 56px; --t-stick: 156px; --t-gap: 8px; --t-edge: 20px; --t-low: 24px; }
 .t-btn {
@@ -385,12 +385,10 @@ body.touch .mouse-only, body.pad .key-hint, body:not(.pad) .t-key { display: non
 .t-btn.down { background: rgba(255, 255, 255, 0.3); border-color: #fff; transform: scale(0.93); }
 #t-top { position: absolute; right: 10px; top: 8px; display: flex; gap: 8px; }
 #t-top .t-btn { width: 46px; height: 46px; }
-body:not(.pad) #t-pad img { opacity: 0.45; }
 #t-pause::before, #t-pause::after { content: ''; position: absolute; top: 12px; width: 7px; height: 18px; background: #fff; box-shadow: 1px 1px 0 #000; }
 #t-pause::before { left: 11px; }
 #t-pause::after { right: 11px; }
-body.touch #mode-badge { right: 122px; top: 22px; }
-body.pad #mode-badge { right: 12px; top: 60px; }
+body.touch #mode-badge { right: 12px; top: 60px; }
 #t-right { position: absolute; right: var(--t-edge); bottom: var(--t-low); display: flex; flex-direction: column; align-items: flex-end; gap: var(--t-gap); }
 .t-row { display: flex; align-items: center; gap: var(--t-gap); }
 .t-small { width: var(--t-small); height: var(--t-small); border-radius: 10px; }
@@ -414,18 +412,18 @@ body.pad #mode-badge { right: 12px; top: 60px; }
 #t-stick.run { border-color: #ffe070; }
 #t-stick.run #t-knob { background: rgba(255, 224, 112, 0.8); border-color: #ffe070; }
 /* the chat stays clear of the joystick, and is typed at the top: the on-screen keyboard covers the bottom */
-body.pad #chat-wrap { bottom: calc(var(--t-low) + var(--t-stick) + 12px); }
-body.pad #chat-wrap.typing { top: 8px; bottom: auto; flex-direction: column-reverse; }
+body.touch #chat-wrap { bottom: calc(var(--t-low) + var(--t-stick) + 12px); }
+body.touch #chat-wrap.typing { top: 8px; bottom: auto; flex-direction: column-reverse; }
 /* narrow screens: above the hotbar, not beside it */
 @media (max-width: 880px) {
   #hud { --t-low: 150px; }
-  body.pad #boss-bar { top: 62px; }
+  body.touch #boss-bar { top: 62px; }
 }
 /* phones, held upright and on their side */
 @media (max-width: 480px) {
   #hud { --t-big: 72px; --t-mid: 66px; --t-small: 46px; --t-stick: 126px; --t-gap: 6px; --t-edge: 12px; --t-low: 132px; }
   body.touch #bottom-hud { transform: translateX(-50%) scale(0.84); transform-origin: 50% 100%; }
-  body.pad #chat-wrap.typing { top: 62px; }
+  body.touch #chat-wrap.typing { top: 62px; }
 }
 @media (max-height: 500px) {
   #hud { --t-big: 66px; --t-mid: 62px; --t-small: 44px; --t-stick: 122px; --t-gap: 6px; --t-edge: 14px; --t-low: 12px; }
