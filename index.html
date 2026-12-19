@@ -28,6 +28,7 @@
     <div id="chat-wrap"><div id="chat"></div><div id="chat-suggest" class="hidden"></div><input id="chat-input" class="hidden" type="text" maxlength="120" placeholder="메시지를 입력하고 Enter (/: 명령어, ESC: 취소)"></div>
     <div id="item-name"></div>
     <div id="bottom-hud">
+      <div id="ammo" class="hidden"></div>
       <div id="status-row">
         <div class="left-col">
           <div id="armor-bar" class="icon-row"></div>
@@ -167,6 +168,7 @@
         <tr><td>Space 두 번 / F</td><td>(크리에이티브) 비행 켜기/끄기</td></tr>
         <tr><td>G</td><td>게임 모드 바꾸기: 서바이벌 → 크리에이티브 → 관전</td></tr>
         <tr><td>우클릭 (갑옷 / 스폰 알)</td><td>갑옷 입기 / 블록 위에 몹 소환</td></tr>
+        <tr><td>좌클릭 / 우클릭 (권총)</td><td>발사 · 4발을 다 쓰면 재장전 / 조준(누르고 있기)</td></tr>
         <tr><td>우클릭 (괭이 / 씨앗)</td><td>잔디·흙을 경작지로 / 경작지에 심기</td></tr>
         <tr><td>우클릭 (상자 / 침대 / 마법 부여대)</td><td>열기 / 밤에 잠자기 / 마법 부여</td></tr>
         <tr><td>우클릭 (주민 / 동물 / 늑대)</td><td>거래 / 먹이 주기(번식) / 뼈로 길들이기·앉히기</td></tr>
@@ -180,8 +182,8 @@
       <h3 class="keys-sub">마우스 없이 (태블릿 + 키보드)</h3>
       <table class="keys">
         <tr><td>화면 스와이프</td><td>시점 회전</td></tr>
-        <tr><td>오른쪽 아래 왼쪽 버튼</td><td>좌클릭: 블록 파괴(누르고 있기) · 공격</td></tr>
-        <tr><td>오른쪽 아래 오른쪽 버튼</td><td>우클릭: 설치 · 사용 · 먹기 · 활 당기기(누르고 있기)</td></tr>
+        <tr><td>오른쪽 아래 왼쪽 버튼</td><td>좌클릭: 블록 파괴(누르고 있기) · 공격 · 권총 발사</td></tr>
+        <tr><td>오른쪽 아래 오른쪽 버튼</td><td>우클릭: 설치 · 사용 · 먹기 · 활 당기기 · 권총 조준(누르고 있기)</td></tr>
         <tr><td>버튼을 누른 채 끌기</td><td>누른 채로 시점 회전 (캐면서 조준, 활 조준)</td></tr>
         <tr><td>핫바 탭</td><td>핫바 슬롯 선택</td></tr>
         <tr><td>오른쪽 위 ❚❚</td><td>일시정지 메뉴 (ESC 키가 없는 키보드)</td></tr>
@@ -307,6 +309,7 @@
   <script src="js/fishing.js"></script>
   <script src="js/explosion.js"></script>
   <script src="js/vehicles.js"></script>
+  <script src="js/gun.js"></script>
   <script src="vendor/peerjs.min.js"></script>
   <script src="js/net.js"></script>
   <script src="js/weather.js"></script>

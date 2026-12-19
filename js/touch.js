@@ -116,7 +116,7 @@ class TouchControls {
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
     if (!p.turning) return;
-    const s = TOUCH_TURN * g.settings.sensitivity / Math.max(window.innerWidth, window.innerHeight);
+    const s = TOUCH_TURN * g.settings.sensitivity * g.lookScale / Math.max(window.innerWidth, window.innerHeight);
     g.player.yaw -= dx * s;
     g.player.pitch = clamp(g.player.pitch - dy * s, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01);
   }

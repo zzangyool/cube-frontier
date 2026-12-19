@@ -25,6 +25,7 @@ const ENCH = {
   punch: { name: '밀어내기', max: 2, w: 2, types: 'bow', min: l => 12 + (l - 1) * 20, span: 25 },
   flame: { name: '화염', max: 1, w: 2, types: 'bow', min: () => 20, span: 30 },
   infinity: { name: '무한', max: 1, w: 1, types: 'bow', min: () => 20, span: 30, group: 'inf' },
+  advanced_communication: { name: '발전된 대화 수단', max: 3, w: 10, types: 'gun', min: l => 1 + (l - 1) * 10, span: 50 },   // the pistol: +2, +3, +4 damage
   luck_of_the_sea: { name: '바다의 행운', max: 3, w: 2, types: 'rod', min: l => 15 + (l - 1) * 9, span: 50 },
   lure: { name: '미끼', max: 3, w: 2, types: 'rod', min: l => 15 + (l - 1) * 9, span: 50 },
   mending: { name: '수선', max: 1, w: 2, types: 'durable', min: l => l * 25, span: 50, treasure: true, group: 'inf' },
@@ -35,7 +36,7 @@ function enchLevel(s, key) { return s && s.ench && s.ench[key] ? s.ench[key] : 0
 function enchText(key, lvl) { const d = ENCH[key]; return d ? d.name + (d.max > 1 ? ' ' + ROMAN[lvl] : '') : key; }
 function enchLines(s) { return s && s.ench ? Object.keys(s.ench).map(k => enchText(k, s.ench[k])) : []; }
 
-// what an item counts as for enchantments: sword, weapon, digger, bow, rod, armor, helmet..., durable
+// what an item counts as for enchantments: sword, weapon, digger, bow, gun, rod, armor, helmet..., durable
 function enchCats(id) {
   const d = ITEMS[id];
   if (!d) return null;
@@ -47,6 +48,7 @@ function enchCats(id) {
     if (t === 'axe') c.add('weapon');
     if (t === 'pickaxe' || t === 'axe' || t === 'shovel' || t === 'hoe') c.add('digger');
     if (t === 'bow') c.add('bow');
+    if (t === 'gun') c.add('gun');
     if (t === 'rod') c.add('rod');
   }
   if (d.armor) { c.add('durable'); c.add('armor'); c.add(ARMOR_PIECES[d.armor.slot].key === 'boots' ? 'boots' : ARMOR_PIECES[d.armor.slot].key); }
@@ -69,7 +71,7 @@ function enchantability(id) {
   if (d.armor) return [15, 12, 25, 9, 10][d.armor.mat];
   if (d.tool) {
     const t = d.tool.type;
-    if (t === 'bow' || t === 'rod') return 1;
+    if (t === 'bow' || t === 'gun' || t === 'rod') return 1;
     if (t === 'pickaxe' || t === 'axe' || t === 'shovel' || t === 'sword' || t === 'hoe') return [15, 5, 14, 10][d.tool.tier - 1] || 0;
   }
   return 0;

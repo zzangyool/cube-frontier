@@ -56,6 +56,57 @@ function makeItemMesh(id, atlasTex) {
   return m;
 }
 
+// an item's icon as a solid one pixel thick, in the icon's own plane (1 across, x right, y up), coloured and shaded per face
+const _solidGeoCache = {};
+function solidItemGeometry(id) {
+  if (_solidGeoCache[id]) return _solidGeoCache[id];
+  const N = 16, px = ICON_CANVAS[id].getContext('2d').getImageData(0, 0, N, N).data, s = 1 / N, pos = [], col = [], idx = [];
+  const solid = (x, y) => x >= 0 && y >= 0 && x < N && y < N && px[(y * N + x) * 4 + 3] > 127;
+  const quad = (c, shade, ...v) => {
+    const b = pos.length / 3;
+    for (const p of v) { pos.push(p[0], p[1], p[2]); col.push(c[0] * shade, c[1] * shade, c[2] * shade); }
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (!solid(x, y)) continue;
+    const i = (y * N + x) * 4, c = [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255];
+    const l = x * s - 0.5, r = l + s, t = 0.5 - y * s, b = t - s, f = s / 2, k = -f;
+    quad(c, 0.9, [l, b, f], [r, b, f], [r, t, f], [l, t, f]);
+    quad(c, 0.9, [r, b, k], [l, b, k], [l, t, k], [r, t, k]);
+    if (!solid(x, y - 1)) quad(c, 1, [l, t, f], [r, t, f], [r, t, k], [l, t, k]);
+    if (!solid(x, y + 1)) quad(c, 0.55, [l, b, k], [r, b, k], [r, b, f], [l, b, f]);
+    if (!solid(x - 1, y)) quad(c, 0.72, [l, b, k], [l, b, f], [l, t, f], [l, t, k]);
+    if (!solid(x + 1, y)) quad(c, 0.72, [r, b, f], [r, b, k], [r, t, k], [r, t, f]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return (_solidGeoCache[id] = g);
+}
+
+// how a tool is held, by its icon: x, y: the point of the icon (in pixels) the fist closes on; dir: which way the tool runs
+// from there in the icon (degrees); size: of the whole icon, in blocks; tilt: how far above straight ahead it points with the
+// arm hanging down; flip: turned over, so the edge faces down
+const TOOL_HOLD = {
+  sword: { x: 4, y: 11.5, dir: 45, size: 0.9 }, pickaxe: { x: 3.5, y: 11, dir: 45, size: 0.9 }, shovel: { x: 3.5, y: 11, dir: 45, size: 0.9 },
+  axe: { x: 3.5, y: 11, dir: 45, size: 0.9, flip: true }, hoe: { x: 3.5, y: 12, dir: 45, size: 0.9, flip: true },
+  rod: { x: 3.5, y: 12, dir: 45, size: 0.95 }, stick: { x: 4, y: 11.5, dir: 45, size: 0.7 }, bone: { x: 4.5, y: 10.5, dir: 45, size: 0.7 },
+  bow: { x: 3.3, y: 4.7, dir: 135, size: 0.85, tilt: -8 }, shears: { x: 8, y: 10.5, dir: 90, size: 0.5 },
+};
+// a tool to put in a fist: a mesh whose origin is the middle of the fist, +Z ahead and +Y up the arm (null: not held like a tool)
+function makeToolInHand(id) {
+  const h = ITEMS[id] && TOOL_HOLD[ITEMS[id].icon];
+  if (!h) return null;
+  const m = new THREE.Mesh(solidItemGeometry(id), new THREE.MeshBasicMaterial({ vertexColors: true }));
+  const rad = Math.PI / 180, d = h.dir * rad, tilt = (h.tilt === undefined ? 20 : h.tilt) * rad, axis = (x, y, z, a) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(x, y, z), a);
+  m.quaternion.copy(axis(0, 1, 0, -Math.PI / 2)).multiply(axis(0, 0, 1, tilt - d));
+  if (h.flip) m.quaternion.multiply(axis(Math.cos(d), Math.sin(d), 0, Math.PI));
+  m.scale.setScalar(h.size);
+  m.position.set(0.5 - h.x / 16, h.y / 16 - 0.5, 0).multiplyScalar(h.size).applyQuaternion(m.quaternion);
+  return m;
+}
+
 // the least light anything gets (more in the Nether, where the dark is never total)
 let WORLD_AMBIENT = 0.06;
 function lightBrightness(world, x, y, z, daylight) {

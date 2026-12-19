@@ -85,6 +85,7 @@ const I = {
   GHAST_TEAR: 388, MAGMA_CREAM: 389, NETHER_WART: 390, FIRE_CHARGE: 391,
   ENDER_PEARL: 392, ENDER_EYE: 393, END_CRYSTAL: 394, CHORUS_FRUIT: 395, DRAGON_BREATH: 396,
   MINECART: 397, BOAT: 398,
+  PISTOL: 399, BULLET: 400,
 };
 
 // armour: points per piece and durability multiplier follow the original game
@@ -1681,6 +1682,9 @@ function initRegistry() {
   // things to ride
   defItem(I.MINECART, '마인카트', { icon: 'minecart', stack: 1, vehicle: 'minecart' });
   defItem(I.BOAT, '보트', { icon: 'boat', stack: 1, vehicle: 'boat' });
+  // the pistol (js/gun.js)
+  defItem(I.PISTOL, '권총', { icon: 'pistol', stack: 1, tool: { type: 'gun', tier: 0, speed: 1, dur: 500, attack: 1, atkSpeed: 4 } });
+  defItem(I.BULLET, '총알', { icon: 'bullet' });
   buildIcons();
   initRecipes();
   initSmelting();
@@ -1697,6 +1701,8 @@ const ICON_URL = {};
 const ICON_CANVAS = {};
 
 const ICON_TEMPLATES = {
+  pistol: ['................', '................', '.k............r.', '.LLLLLLLLLLLLLL.', '.MdMdMMMDDMMMMMk', '.MdMdMMMDDMMMMMk', '.ddddddddddddd..', '..hhhd..k.d.....', '..hhhd.k..d.....', '.hhhhdddddd.....', '.hhhh...........', '.hhhh...........', 'hhhh............', 'hhhh............', 'dddd............', '................'],
+  bullet: ['................', '................', '.......cc.......', '......cCCc......', '......CWCc......', '.....cCWCCc.....', '.....cCWCCc.....', '.....cccccc.....', '.....bBYBBb.....', '.....bBYBBb.....', '.....bBYBBb.....', '.....bBYBBb.....', '.....bbbbbb.....', '....bBBYBBBb....', '....bbbbbbbb....', '................'],
   stick: ['................', '................', '............hH..', '...........hH...', '..........hH....', '.........hH.....', '........hH......', '.......hH.......', '......hH........', '.....hH.........', '....hH..........', '...hH...........', '..hH............', '................', '................', '................'],
   pickaxe: ['................', '................', '.....MMMMMM.....', '....MLLLLLLMM...', '...ML....hhLLM..', '...M....hh..LM..', '.......hh....LM.', '......hh.....LM.', '.....hh.......M.', '....hh..........', '...hh...........', '..hh............', '.hh.............', 'hh..............', '................', '................'],
   axe: ['................', '......MMM.......', '.....MLLLMMhh...', '....MLLLLLhh....', '....MLLLLhh.....', '.....MLLhh......', '......Mhh.......', '......hh........', '.....hh.........', '....hh..........', '...hh...........', '..hh............', '.hh.............', 'hh..............', '................', '................'],
@@ -1847,6 +1853,8 @@ function itemIconCanvas(def) {
       : { s: [110, 80, 40], l: [80, 170, 50], r: [204, 30, 30], h: [255, 150, 150], d: [130, 16, 16] });
     case 'sword': return drawTemplate(ICON_TEMPLATES.sword, { M: vary(col, 0.62), L: vary(col, 1.08), g: [74, 52, 30], h: handle, d: [74, 52, 30] });
     case 'bow': return drawTemplate(ICON_TEMPLATES.bow, { h: handle, g: [70, 50, 30], s: [220, 220, 220] });
+    case 'pistol': return drawTemplate(ICON_TEMPLATES.pistol, { L: [206, 208, 216], M: [140, 143, 152], d: [58, 60, 66], k: [26, 26, 30], D: [86, 226, 220], r: [255, 96, 34], h: (x, y) => ((x + y) % 2 ? [92, 58, 32] : [122, 78, 44]) });
+    case 'bullet': return drawTemplate(ICON_TEMPLATES.bullet, { c: [120, 62, 34], C: [196, 112, 66], W: [246, 186, 142], b: [130, 92, 22], B: [222, 176, 62], Y: [255, 236, 156] });
     case 'shears': return drawTemplate(ICON_TEMPLATES.shears, { M: [120, 120, 124], L: [222, 222, 226], d: [70, 70, 74], h: [96, 70, 50] });
     case 'meat': return drawTemplate(ICON_TEMPLATES.meat, MEAT_PAL[def.pal]);
     case 'eye': return drawTemplate(ICON_TEMPLATES.eye, { a: [90, 20, 30], r: [184, 36, 50], h: [240, 120, 130], d: [40, 8, 12] });

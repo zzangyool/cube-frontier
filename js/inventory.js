@@ -41,16 +41,18 @@ class Inventory {
 
   get held() { return this.slots[this.selected]; }
 
-  makeStack(id, count, dur, ench) {
+  // ammo: the bullets in a pistol's magazine
+  makeStack(id, count, dur, ench, ammo) {
     const s = { id, count };
     const d = dur !== undefined ? dur : toolDur(id);
     if (d !== undefined) s.dur = d;
     if (ench && Object.keys(ench).length) s.ench = Object.assign({}, ench);
+    if (ammo) s.ammo = ammo;
     return s;
   }
 
   // returns leftover count; ench: enchantments of the item (never merged with a plain stack)
-  add(id, count, dur, ench) {
+  add(id, count, dur, ench, ammo) {
     const ms = maxStack(id);
     let left = count;
     if (ms > 1 && !ench) {
@@ -65,7 +67,7 @@ class Inventory {
     for (let i = 0; i < 36 && left > 0; i++) {
       if (!this.slots[i]) {
         const n = Math.min(ms, left);
-        this.slots[i] = this.makeStack(id, n, dur, ench);
+        this.slots[i] = this.makeStack(id, n, dur, ench, ammo);
         left -= n;
       }
     }
@@ -73,8 +75,8 @@ class Inventory {
     return left;
   }
 
-  // add a whole stack (keeping its durability and enchantments); returns leftover count
-  addStack(s) { return this.add(s.id, s.count, s.dur, s.ench); }
+  // add a whole stack (keeping its durability, enchantments and ammo); returns leftover count
+  addStack(s) { return this.add(s.id, s.count, s.dur, s.ench, s.ammo); }
 
   count(id) {
     let n = 0;
@@ -224,6 +226,9 @@ function initRecipes() {
   shaped(B.POWERED_RAIL, 6, ['G.G', 'GSG', 'G.G'], { G: I.GOLD_INGOT, S: I.STICK });
   shaped(I.MINECART, 1, ['I.I', 'III'], { I: I.IRON_INGOT });
   shaped(I.BOAT, 1, ['P.P', 'PPP'], { P: B.PLANKS });
+  // the pistol and its bullets
+  shaped(I.PISTOL, 1, ['III', '.FD'], { I: I.IRON_INGOT, F: I.FLINT, D: I.DIAMOND });
+  shapeless(I.BULLET, 4, [I.IRON_INGOT, I.GUNPOWDER]);
 }
 
 const keyIds = v => (Array.isArray(v) ? v : [v]);

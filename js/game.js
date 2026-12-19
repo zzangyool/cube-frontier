@@ -236,7 +236,7 @@ class Game {
     this.vehicles = new VehicleManager(this);
     this.vehicles.load(data.vehicles);
     this.riding = null;   // the minecart or boat this player sits in
-    this.attackTimer = 10; this.bowCharge = 0; this.targetMob = null; this.targetPlayer = null;
+    this.attackTimer = 10; this.bowCharge = 0; this.gunCool = 0; this.gunClick = false; this.reloadGun = null; this.reloadT = 0; this.targetMob = null; this.targetPlayer = null;
     this.furnaces = new Map(Object.entries(data.furnaces || {}));
     this.chests = new Map(Object.entries(data.chests || {}));
     this.fluids.clear();
@@ -752,7 +752,7 @@ class Game {
   pause() {
     if (this.state !== 'playing') return;
     this.state = 'paused';
-    this.mouse.left = this.mouse.right = false;
+    this.mouse.left = this.mouse.right = this.gunClick = false;
     this.keys = {};
     this.ui.show('screen-pause');
     this.ui.pauseInfo('');
@@ -784,7 +784,7 @@ class Game {
     this.state = 'inventory';
     this.mouse.left = this.mouse.right = false;
     this.keys = {};
-    this.bowCharge = 0; this.hand.pull = 0;
+    this.bowCharge = 0; this.hand.pull = 0; this.gunClick = false;
     this.ui.openInventory(kind, data, pos);
     if (document.pointerLockElement) document.exitPointerLock();
     this.ui.clickToPlay(false);
@@ -1082,7 +1082,7 @@ class Game {
     window.addEventListener('mouseup', e => { if (!this.touch.on) this.releaseMouse(e.button); });
     window.addEventListener('mousemove', e => {
       if (this.state !== 'playing' || !this.locked || this.noLock || this.touch.on) return;
-      const s = 0.0022 * this.settings.sensitivity;
+      const s = 0.0022 * this.settings.sensitivity * this.lookScale;
       this.player.yaw -= e.movementX * s;
       this.player.pitch = clamp(this.player.pitch - e.movementY * s, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01);
     });
@@ -1156,7 +1156,8 @@ class Game {
     if (this.mode === 'spectator') return;   // spectators only watch
     this.clickSeen[button] = false;
     this.lateUp[button] = false;
-    if (button === 0) {
+    if (button === 0 && this.holdingGun) this.gunClick = true;   // fires at the next tick: a pistol doesn't hit or dig
+    else if (button === 0) {
       this.mouse.left = true;
       this.hand.doSwing();
       if (this.hitFireball()) { this.mouse.left = false; return; }
@@ -1231,6 +1232,7 @@ class Game {
     if (this.net && this.net.isClient) { this.net.spawnItem(stack, x, y, z, vx, vy, vz, pickupDelay); return null; }
     const st = { id: stack.id, count: stack.count, dur: stack.dur };
     if (stack.ench) st.ench = stack.ench;
+    if (stack.ammo) st.ammo = stack.ammo;
     const e = new ItemEntity(this, st, x, y, z, vx, vy, vz);
     if (pickupDelay !== undefined) e.pickupDelay = pickupDelay;
     this.entities.push(e);
@@ -2143,6 +2145,50 @@ class Game {
     }
   }
 
+  // ---------- the pistol (js/gun.js) ----------
+  get holdingGun() { const h = this.inventory && this.inventory.held; return !!h && h.id === I.PISTOL; }
+  // the right mouse button held with the pistol in hand: down the sights, closer up and dead on
+  get aiming() { return this.mouse.right && this.state === 'playing' && this.holdingGun && !this.reloadGun; }
+  get lookScale() { return this.aiming ? GUN_ZOOM : 1; }
+
+  shootGun() {
+    const inv = this.inventory, held = inv.held, creative = this.mode === 'creative', aim = this.hand.aim;
+    if (!(held.ammo > 0)) { this.startReload(); return; }
+    this.gunCool = GUN_GAP;
+    const dir = new THREE.Vector3(), a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * GUN_SPREAD * (1 - aim);
+    dir.set(Math.cos(a) * r, Math.sin(a) * r, -1).normalize().applyQuaternion(this.camera.quaternion);
+    fireBullet(this, this.camera.position, dir, enchLevel(held, 'advanced_communication'), aim);
+    this.hand.kick = 1;
+    held.ammo--;
+    inv.changed();
+    if (!creative && inv.damageHeld()) {
+      Sound.break('metal'); this.ui.toast('권총이 부서졌습니다!');
+      if (held.ammo > 0) inv.add(I.BULLET, held.ammo);   // what was left in it
+    }
+  }
+
+  // a click with the magazine empty
+  startReload() {
+    if (this.mode !== 'creative' && this.inventory.count(I.BULLET) <= 0) { Sound.dryFire(); this.ui.toast('총알이 없습니다'); return; }
+    this.reloadGun = this.inventory.held; this.reloadT = 0;
+  }
+
+  // the bullets go from the inventory into the pistol as the new magazine clicks in; putting the pistol away before that
+  // stops the reload and costs nothing
+  updateReload(dt) {
+    const gun = this.reloadGun, inv = this.inventory;
+    if (!gun) return;
+    if (inv.held !== gun || this.mode === 'spectator') { this.reloadGun = null; return; }
+    const was = this.reloadT / GUN_RELOAD, p = (this.reloadT += dt) / GUN_RELOAD;
+    reloadSounds(was, p);
+    if (was < GUN_LOADED && p >= GUN_LOADED) {
+      const want = GUN_MAG - (gun.ammo || 0);
+      gun.ammo = (gun.ammo || 0) + (this.mode === 'creative' ? want : inv.remove(I.BULLET, want));
+      inv.changed();
+    }
+    if (p >= 1) this.reloadGun = null;
+  }
+
   // short "pop" when a block is placed: a slightly larger ghost cube shrinking onto the block
   spawnPlaceFx(x, y, z, id) {
     const br = lightBrightness(this.world, x + 0.5, y + 1.2, z + 0.5, this.sky.daylight);
@@ -2205,9 +2251,10 @@ class Game {
     const creative = this.mode === 'creative';
     this.breakCooldown = Math.max(0, (this.breakCooldown || 0) - dt);
     this.placeCooldown = Math.max(0, (this.placeCooldown || 0) - dt);
+    this.gunCool = Math.max(0, this.gunCool - dt);
 
     // ----- breaking -----
-    if (this.mouse.left && hit) {
+    if (this.mouse.left && hit && !this.holdingGun) {
       const key = hit.x + ',' + hit.y + ',' + hit.z;
       if (key !== this.breakKey) { this.breakKey = key; this.breakProgress = 0; }
       const def = BLOCKS[hit.id];
@@ -2243,7 +2290,7 @@ class Game {
       this.crack.visible = true;
     } else this.crack.visible = false;
 
-    // ----- placing / eating / bow / shears -----
+    // ----- placing / eating / bow / pistol / shears -----
     const held = this.inventory.held;
     const food = held && ITEMS[held.id].food;
     if (held && held.id === I.BOW) {
@@ -2255,6 +2302,13 @@ class Game {
       return;
     }
     this.bowCharge = 0; this.hand.pull = 0;
+    if (this.holdingGun) {
+      // a bullet for each click; one made too soon after the last shot goes off as soon as it can, one while reloading is lost
+      if (this.reloadGun) this.gunClick = false;
+      if (this.gunClick && this.gunCool <= 0) { this.gunClick = false; this.shootGun(); }
+      return;
+    }
+    this.gunClick = false;
     if (this.mouse.right && this.targetMob && this.placeCooldown <= 0) {
       this.placeCooldown = 0.25;
       const m = this.targetMob;
@@ -2544,6 +2598,7 @@ class Game {
         const h = this.inventory.held;
         if (!h || h.id !== I.FISHING_ROD || st === 'dead' || !this.hook.update(dt, this.rodTip())) this.dropHook();
       }
+      this.updateReload(dt);
       if (st === 'playing') {
         this.updateInteraction(dt);
         for (const b of [0, 1, 2]) { this.clickSeen[b] = true; if (this.lateUp[b]) this.releaseMouse(b); }
@@ -2578,6 +2633,7 @@ class Game {
     const bob = moving && !p.flying ? Math.sin(p.walkDist * 2.2) * 0.035 : 0;
     cam.position.set(p.pos.x, p.pos.y + (p.sleep ? 0.3 : P_EYE + Math.abs(bob)), p.pos.z);
     cam.rotation.set(p.pitch, p.yaw, p.hurtTime > 0 ? Math.sin(p.hurtTime * 20) * 0.04 : 0);
+    cam.rotation.x += 0.03 * this.hand.kick * this.hand.kick;   // a shot throws the view up for a moment
     // the world swims while a portal pulls the player in
     if (p.portalT > 0) { const k = Math.min(1, p.portalT / 4); cam.rotation.z += Math.sin(performance.now() / 300) * 0.06 * k; cam.rotation.x += Math.sin(performance.now() / 410) * 0.03 * k; }
     if (this.shake > 0) {
@@ -2588,6 +2644,7 @@ class Game {
     }
     let targetFov = this.settings.fov + (p.sprinting ? 10 : 0) + (p.flying && p.sprinting ? 6 : 0);
     if (this.bowCharge > 0) targetFov *= 1 - 0.15 * this.bowPower();
+    if (this.aiming) targetFov *= GUN_ZOOM;
     this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 8);
     if (Math.abs(cam.fov - this.currentFov) > 0.05) { cam.fov = this.currentFov; cam.updateProjectionMatrix(); }
     const R = this.settings.renderDist;

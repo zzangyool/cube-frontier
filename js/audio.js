@@ -462,6 +462,35 @@ const Sound = {
     this.noiseBurst('bandpass', 1600, 1, 0.14, 0.4, 0, 1, dest);
     this.tone(520, 0.14, 'triangle', 0.15, 160, 0, dest);
   },
+  // a pistol shot: at a place, or (without one) in the player's own hand
+  gunshot(x, y, z) {
+    const d = x === undefined ? this.sfx : this.spatial(x, y, z, 64);
+    if (!d) return;
+    this.noiseBurst('highpass', 1600, 0.7, 0.07, 0.75, 0, 1, d);
+    this.noiseBurst('lowpass', 1300, 0.8, 0.2, 0.9, 0, 0.8, d);
+    this.noiseBurst('lowpass', 420, 0.7, 0.5, 0.35, 0.03, 0.6, d);
+    this.tone(170, 0.13, 'triangle', 0.55, 48, 0, d);
+  },
+  bulletHit(x, y, z) {
+    const d = this.spatial(x, y, z, 24);
+    if (!d) return;
+    this.noiseBurst('bandpass', 2600, 1.5, 0.05, 0.6, 0, 1, d);
+    this.tone(1500 + Math.random() * 900, 0.12, 'sine', 0.06, 700, 0.01, d);
+  },
+  // reloading: 0 the magazine let go, 1 the new one pushed in, 2 the slide snapping shut
+  gunClack(step, x, y, z) {
+    const d = x === undefined ? this.sfx : this.spatial(x, y, z, 16);
+    if (!d) return;
+    const [f, g, low] = [[2400, 0.4, 420], [1500, 0.7, 210], [2100, 0.8, 300]][step];
+    this.noiseBurst('bandpass', f, 2.5, 0.04, g, 0, 1, d);
+    this.noiseBurst('highpass', 3600, 1, 0.025, g * 0.6, step === 2 ? 0.06 : 0.02, 1, d);
+    this.tone(low, 0.05, 'square', 0.07, low * 0.6, 0, d);
+  },
+  dryFire() {
+    if (!this.ctx) return;
+    this.noiseBurst('highpass', 3200, 1, 0.025, 0.4);
+    this.noiseBurst('bandpass', 1800, 3, 0.03, 0.3, 0.05);
+  },
   arrowHit(x, y, z) {
     const d = this.spatial(x, y, z, 20);
     if (!d) return;

@@ -136,6 +136,7 @@ table.keys td:first-child { color: #ffe070; font-weight: 800; width: 40%; white-
 #crosshair::before, #crosshair::after { content: ''; position: absolute; background: #fff; }
 #crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; }
 #crosshair::after { left: 0; top: 10px; width: 22px; height: 2px; }
+#hud.sights #crosshair { display: none; }
 #attack-ind { position: absolute; left: 50%; top: calc(50% + 15px); width: 18px; height: 3px; transform: translateX(-50%); background: rgba(40, 40, 40, 0.7); display: none; }
 #attack-ind > div { height: 100%; width: 0; background: #e8e8e8; }
 #water-overlay { position: absolute; inset: 0; background: rgba(20, 60, 160, 0.35); opacity: 0; transition: opacity 0.15s; }
@@ -159,6 +160,11 @@ table.keys td:first-child { color: #ffe070; font-weight: 800; width: 40%; white-
   text-shadow: 2px 2px 0 #222; opacity: 0; transition: opacity 0.4s; white-space: nowrap;
 }
 #bottom-hud { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: stretch; }
+/* the pistol's magazine and the bullets left for it */
+#ammo { position: absolute; right: 2px; bottom: 100%; margin-bottom: 4px; display: flex; align-items: center; padding: 2px 8px 2px 10px; background: rgba(0, 0, 0, 0.5); }
+#ammo img { width: 26px; height: 26px; margin-left: -8px; image-rendering: pixelated; filter: drop-shadow(1px 1px 0 #000); }
+#ammo img.spent { filter: grayscale(1); opacity: 0.35; }
+#ammo span { margin-left: 2px; font-size: 16px; font-weight: 800; text-shadow: 2px 2px 0 #000; }
 #status-row { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 4px; padding: 0 2px; }
 .right-col { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .left-col { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }

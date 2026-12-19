@@ -595,6 +595,18 @@ class UI {
       $('xp-fill').style.width = (clamp(p.xpProgress, 0, 1) * 100) + '%';
       $('xp-level').textContent = p.xpLevel > 0 ? p.xpLevel : '';
     }
+    // down the pistol's sights: they take the crosshair's place
+    const sights = g.hand.flash !== null && g.hand.aim > 0.6;
+    if (sights !== this._sights) { this._sights = sights; $('hud').classList.toggle('sights', sights); }
+    // the bullets in the pistol and the spare ones
+    const gun = g.holdingGun ? g.inventory.held : null;
+    const ammo = gun ? `${gun.ammo || 0}|${g.mode === 'creative' ? '∞' : g.inventory.count(I.BULLET)}` : '';
+    if (ammo !== this._ammo) {
+      this._ammo = ammo;
+      const el = $('ammo'), [n, spare] = ammo.split('|');
+      el.classList.toggle('hidden', !gun);
+      if (gun) el.innerHTML = Array.from({ length: GUN_MAG }, (_, i) => `<img src="${ICON_URL[I.BULLET]}" class="${i < +n ? '' : 'spent'}" alt="">`).join('') + `<span>${spare}</span>`;
+    }
     // attack cooldown indicator under the crosshair
     const prog = g.attackProgress(), ai = $('attack-ind');
     const showAtk = prog < 1 && g.state === 'playing';
@@ -819,7 +831,7 @@ class UI {
     else if (el.dataset.slot !== undefined) {
       const ref = el.dataset.slot;
       const s = ref === 'o' ? this.craftResultStack() : this.slotGet(ref);
-      if (s) { id = s.id; stack = s; if (s.dur !== undefined && toolDur(s.id)) extra = `내구도 ${s.dur} / ${toolDur(s.id)}`; }
+      if (s) { id = s.id; stack = s; if (s.dur !== undefined && toolDur(s.id)) extra = (s.id === I.PISTOL ? `장전 ${s.ammo || 0} / ${GUN_MAG}발 · ` : '') + `내구도 ${s.dur} / ${toolDur(s.id)}`; }
       else if (this.ghost && el.dataset.ghost) { id = +el.dataset.ghost; extra = '재료가 부족합니다'; }
       else if (ref[0] === 'a') {
         tt.innerHTML = `${ARMOR_SLOT_NAMES[+ref.slice(1)]} 갑옷 칸<div class="tt-sub">갑옷을 여기에 놓거나, 들고 우클릭해서 입습니다</div>`;
@@ -843,6 +855,7 @@ class UI {
       if (def.food) extra = `허기 +${def.food.hunger}` + (def.food.heal ? `, 체력 +${def.food.heal}` : '');
       if (def.tool && def.tool.type === 'sword') extra = `공격력 ${def.tool.attack}`;
       else if (def.tool && def.tool.type === 'bow') extra = '우클릭을 눌러 당기고 떼서 발사 (화살 필요)';
+      else if (def.tool && def.tool.type === 'gun') extra = `좌클릭: 발사 · 우클릭: 조준 · ${GUN_MAG}발을 다 쏘고 좌클릭: 재장전 (총알 필요) · 피해 ${GUN_DAMAGE}`;
       else if (def.tool && def.tool.type === 'shears') extra = '양에게 우클릭: 양털 깎기';
       else if (def.tool && def.tool.type === 'igniter') extra = '우클릭: 불 붙이기 · TNT 점화 · 흑요석 틀 안에서: X더 차원문 열기';
       else if (def.tool && def.tool.attack && !extra) extra = `채굴 속도 x${def.tool.speed} · 공격력 ${def.tool.attack}`;
@@ -871,6 +884,7 @@ class UI {
       if (id === B.RAIL) extra = '옆의 레일과 저절로 이어짐 (곡선·경사) · 마인카트가 달리는 길';
       if (id === B.POWERED_RAIL) extra = '지나가는 마인카트를 빠르게 밀어 줌 · 우클릭: 켜기/끄기 (꺼지면 브레이크)';
       if (id === I.MINECART) extra = '레일에 우클릭: 놓기 · 우클릭: 타기 · W: 출발 · Shift: 내리기';
+      if (id === I.BULLET) extra = `권총에 ${GUN_MAG}발씩 장전됨 (빈 권총을 들고 좌클릭)`;
       if (id === I.BOAT) extra = '물에 우클릭: 놓기 · 우클릭: 타기 · W/S: 노 젓기 · A/D: 방향 · Shift: 내리기';
       if (id === B.SANDSTONE_STAIRS) extra = '바라보는 방향으로 올라가게 놓입니다';
       if (id === I.LAPIS) extra = '마법 부여에 사용';

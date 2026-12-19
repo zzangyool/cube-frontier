@@ -365,10 +365,11 @@ class Player {
   // src: {x,z} of the attacker for knockback, kb: knockback speed
   // opt.raw: armour doesn't help (falling, drowning, starving, the void)
   // opt.type: what hurt (melee, projectile, explosion, fire, fall, void, starve) for protection enchantments;
-  // opt.by: the mob that did it (the player's tamed wolves go for it); opt.fire: seconds to burn
+  // opt.by: the mob that did it (the player's tamed wolves go for it); opt.fire: seconds to burn;
+  // opt.bullet: it counts however soon after the last hit it comes
   damage(n, cause, src, kb, opt) {
     if (this.game.mode !== 'survival' || n <= 0 || this.health <= 0) return false;
-    if (this.invuln > 0 && n < 100) return false;
+    if (this.invuln > 0 && n < 100 && !(opt && opt.bullet)) return false;
     const inv = this.game.inventory;
     if (!(opt && opt.raw)) {
       const broke = inv.damageArmor(n);

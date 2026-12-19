@@ -15,6 +15,9 @@ class Hand {
     this.equip = 0;      // 1 = fully lowered, animates to 0
     this.bobT = 0;
     this.pull = 0;       // bow draw 0..1
+    this.aim = 0;        // the pistol: 0 at the hip .. 1 down the sights
+    this.kick = 0;       // its recoil: 1 at the shot, back to 0 before the next one
+    this.flash = null;   // the flash at its muzzle
     // arm
     const armGeo = new THREE.BoxGeometry(0.16, 0.16, 0.62);
     this.armMat = new THREE.MeshBasicMaterial({ color: 0xd9a77e });
@@ -34,7 +37,14 @@ class Hand {
       this.root.remove(this.obj);
       if (this.obj !== this.arm) { this.obj.material.dispose(); if (this.obj.userData.flat) this.obj.geometry.dispose(); }
     }
-    if (id <= 0) {
+    this.flash = null;
+    if (id === I.PISTOL) {
+      this.obj = makeGunMesh();
+      this.obj.add(this.flash = makeMuzzleFlash());
+      this.obj.scale.setScalar(0.4);
+      this.obj.position.set(0.3, -0.25, -0.62);
+      this.obj.rotation.set(0.03, 0.1, 0);
+    } else if (id <= 0) {
       this.obj = this.arm;
       this.obj.position.set(0.46, -0.44, -0.78);
       this.obj.rotation.set(0.32, -0.18, 0.05);
@@ -78,6 +88,26 @@ class Hand {
       o.position.x -= 0.22 * k; o.position.y += 0.08 * k + shake; o.position.z += 0.12 * k;
       o.rotation.y += 0.5 * k; o.rotation.z -= 0.25 * k;
     }
+    this.aim += ((this.game.aiming ? 1 : 0) - this.aim) * Math.min(1, dt * 16);
+    if (this.aim > 0.995) this.aim = 1; else if (this.aim < 0.005) this.aim = 0;
+    const k = this.kick;
+    if (this.flash) {
+      // down the sights the bead sits right on the line of fire, in the middle of the screen
+      const a = this.aim, mix = (from, to) => from + (to - from) * a, lower = this.equip * 0.5;
+      o.position.set(mix(o.position.x, bx * 0.1), mix(o.position.y, by * 0.1 - lower - GUN_SIGHT * 0.4), mix(o.position.z, -0.5) + 0.07 * k);
+      o.rotation.set(mix(o.rotation.x, 0) + k * (0.22 - 0.1 * a), mix(o.rotation.y, 0), mix(o.rotation.z, 0));
+      // reloading: brought up in front and turned aside, so the grip and the magazine show; a jolt as it clicks in and as the slide shuts
+      const g = this.game, p = g.reloadGun ? g.reloadT / GUN_RELOAD : -1, e = reloadTurn(p);
+      if (e > 0) {
+        const jolt = Math.max(0, 1 - Math.abs(p - GUN_LOADED - 0.03) / 0.05), rack = Math.max(0, 1 - Math.abs(p - GUN_RACK - 0.03) / 0.05);
+        o.position.set(o.position.x + (0.16 - o.position.x) * e, o.position.y + (-0.06 - lower - o.position.y) * e + jolt * 0.03, o.position.z + (-0.66 - o.position.z) * e + rack * 0.04);
+        o.rotation.x += e * 0.3 + rack * 0.08; o.rotation.y += e * 0.75; o.rotation.z -= e * 0.45;
+      }
+      poseGun(o, k, !(g.inventory.held && g.inventory.held.ammo > 0), p);
+      this.flash.visible = k > 0.7;
+      if (k === 1) this.flash.rotation.z = Math.random() * Math.PI;
+    }
+    this.kick = Math.max(0, k - dt * 5);
     const c = Math.max(0.12, brightness);
     if (o === this.arm) o.material.color.setRGB(0.85 * c, 0.65 * c, 0.5 * c);
     else if (o.material) o.material.color.setRGB(c, c, c);
