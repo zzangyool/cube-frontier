@@ -68,6 +68,7 @@ class TouchControls {
     this.bind('t-down', { down: () => { this.down = true; if (g.riding) g.dismount(false); }, up: () => { this.down = false; } });
     // the other keys
     face('t-fly', ICON_URL[I.FEATHER], '비행');
+    face('t-shield', ICON_URL[I.SHIELD], '방패');
     face('t-pick', glyph('pick'), '선택');
     face('t-prev', glyph('prev'), '이전 칸');
     face('t-next', glyph('next'), '다음 칸');
@@ -76,6 +77,7 @@ class TouchControls {
     face('t-mode', glyph('mode'));
     face('t-chat', glyph('chat'));
     this.bind('t-fly', { tap: () => g.toggleFly() });
+    this.bind('t-shield', { tap: () => g.swapShield() });
     this.bind('t-pick', { tap: () => g.pickBlock() });
     this.bind('t-prev', { tap: () => g.selectSlot((g.inventory.selected + 8) % 9) });
     this.bind('t-next', { tap: () => g.selectSlot((g.inventory.selected + 1) % 9) });
@@ -258,13 +260,15 @@ class TouchControls {
     if (this.ptrs.size && g.state !== 'playing') this.drop();
     if (!this.on) return;
     // the buttons that are only there when they do something
-    const ride = !!g.riding, fly = g.player.flying, creative = g.mode === 'creative', key = `${ride}|${fly}|${creative}`;
+    const ride = !!g.riding, fly = g.player.flying, creative = g.mode === 'creative';
+    const shield = g.mode === 'survival' && (!!g.inventory.offhand || g.inventory.slots.some(isShield)), key = `${ride}|${fly}|${creative}|${shield}`;
     if (key === this._key) return;
     this._key = key;
     const show = (id, on) => document.getElementById(id).classList.toggle('hidden', !on);
     show('t-down', ride || fly);
     show('t-fly', creative && !ride);
     show('t-pick', creative);
+    show('t-shield', shield);
     document.querySelector('#t-down span').textContent = ride ? '내리기' : '하강';
     document.querySelector('#t-jump span').textContent = fly ? '상승' : '점프';
   }

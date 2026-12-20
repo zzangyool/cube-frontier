@@ -52,6 +52,7 @@ function enchCats(id) {
     if (t === 'rod') c.add('rod');
   }
   if (d.armor) { c.add('durable'); c.add('armor'); c.add(ARMOR_PIECES[d.armor.slot].key === 'boots' ? 'boots' : ARMOR_PIECES[d.armor.slot].key); }
+  if (d.shield) c.add('durable');   // (from books only: the table doesn't take a shield)
   return c.size ? c : null;
 }
 function enchApplies(key, id) {

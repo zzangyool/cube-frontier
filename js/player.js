@@ -184,12 +184,13 @@ class Player {
     if (len > 1) { wx /= len; wz /= len; }
 
     const canSprint = creative || this.hunger > 6;
-    this.sprinting = !!input.sprint && fwd > 0 && canSprint && !(this.inWater && !this.flying);
+    this.sprinting = !!input.sprint && fwd > 0 && canSprint && !(this.inWater && !this.flying) && !g.shieldUp;
 
     let speed = this.flying ? (this.sprinting ? FLY_SPRINT : FLY) : (this.sprinting ? SPRINT : WALK);
     if (this.inWater && !this.flying) speed *= 0.5;
     if (this.inLava && !this.flying) speed *= 0.35;
     if (this.onGround && !this.flying && this.under === B.SOUL_SAND) speed *= 0.45;   // soul sand drags at the feet
+    if (g.shieldUp) speed *= SHIELD_SLOW;
     if (this.inWeb && !spectator) speed *= 0.2;                                         // a cobweb holds on
     const k = this.flying ? 8 : (this.onGround ? 14 : (this.inWater ? 6 : 2.5));
     const a = Math.min(1, k * dt);
@@ -363,13 +364,20 @@ class Player {
     this.fire = Math.max(this.fire, sec * (1 - 0.15 * fp));
   }
 
+  // is a raised shield between this player and something at (at.x, at.z)? (a LAN friend has the same, in net.js)
+  shields(at) { return this.game.blocking && inFront(this.pos, this.yaw, at); }
+
   // src: {x,z} of the attacker for knockback, kb: knockback speed
   // opt.raw: armour doesn't help (falling, drowning, starving, the void)
   // opt.type: what hurt (melee, projectile, explosion, fire, fall, void, starve) for protection enchantments;
   // opt.by: the mob that did it (the player's tamed wolves go for it); opt.fire: seconds to burn;
-  // opt.bullet: it counts however soon after the last hit it comes
+  // opt.bullet: it counts however soon after the last hit it comes; opt.from: {x,z} it comes from when that isn't src (a
+  // blast: its push is worked out elsewhere); opt.axe: a blow with an axe, which knocks a shield aside
   damage(n, cause, src, kb, opt) {
     if (this.game.mode !== 'survival' || n <= 0 || this.health <= 0) return false;
+    // (a raised shield stops what has a place it comes from, unless armour is no help against it either)
+    const at = (opt && opt.from) || src;
+    if (at && !(opt && opt.raw) && this.game.blockHit(n, at, opt)) return false;
     if (this.invuln > 0 && n < 100 && !(opt && opt.bullet)) return false;
     const inv = this.game.inventory;
     if (!(opt && opt.raw)) {

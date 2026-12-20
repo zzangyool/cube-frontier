@@ -30,6 +30,7 @@ class UI {
       armor: { full: hudIcon('armor', 'full'), half: hudIcon('armor', 'half'), empty: hudIcon('armor', 'empty') },
     };
     // outlines shown in empty armour slots
+    this.shieldGhost = drawTemplate(shieldPattern(16).map(r => '.' + r + '.'), { r: [70, 70, 70], R: [70, 70, 70], t: [108, 108, 108], T: [102, 102, 102], c: [126, 126, 126], g: [80, 80, 80], G: [80, 80, 80] }).toDataURL();
     this.armorGhost = ARMOR_ICON_KEYS.map(k => drawTemplate(ICON_TEMPLATES[k], { a: [70, 70, 70], L: [120, 120, 120], M: [104, 104, 104] }).toDataURL());
 
     // background texture for menus from the dirt tile
@@ -538,6 +539,8 @@ class UI {
     let h = `<img class="slot-icon" src="${ICON_URL[s.id]}">`;
     // enchanted items shimmer
     if (s.ench) h += `<div class="glint" style="-webkit-mask-image:url(${ICON_URL[s.id]});mask-image:url(${ICON_URL[s.id]})"></div>`;
+    // a shield knocked aside by an axe: greyed until it can be used again (updateHUD)
+    if (s.id === I.SHIELD) h += '<div class="slot-cool"></div>';
     if (s.count > 1) h += `<span class="slot-count">${s.count}</span>`;
     const full = toolDur(s.id);
     if (full && s.dur !== undefined && s.dur < full) {
@@ -557,6 +560,9 @@ class UI {
       if (el._html !== html) { el.innerHTML = html; el._html = html; }
       el.classList.toggle('selected', i === inv.selected);
     }
+    // the shield on the left arm, beside the hotbar while there is one
+    const off = $('offhand'), oh = this.slotHTML(inv.offhand);
+    if (off._html !== oh) { off.innerHTML = oh; off._html = oh; off.classList.toggle('hidden', !oh); }
     if (this.g.state === 'inventory') this.renderInvSlots();
   }
 
@@ -609,6 +615,8 @@ class UI {
       el.classList.toggle('hidden', !gun);
       if (gun) el.innerHTML = Array.from({ length: GUN_MAG }, (_, i) => `<img src="${ICON_URL[I.BULLET]}" class="${i < +n ? '' : 'spent'}" alt="">`).join('') + `<span>${spare}</span>`;
     }
+    const cool = Math.ceil(g.shieldCool / SHIELD_DISABLE * 50) * 2;
+    if (cool !== this._shieldCool) { this._shieldCool = cool; $('hud').style.setProperty('--shield-cool', cool + '%'); }
     // attack cooldown indicator under the crosshair
     const prog = g.attackProgress(), ai = $('attack-ind');
     const showAtk = prog < 1 && g.state === 'playing';
@@ -839,7 +847,11 @@ class UI {
       const s = ref === 'o' ? this.craftResultStack() : this.slotGet(ref);
       if (s) { id = s.id; stack = s; if (s.dur !== undefined && toolDur(s.id)) extra = (s.id === I.PISTOL ? `장전 ${s.ammo || 0} / ${GUN_MAG}발 · ` : '') + `내구도 ${s.dur} / ${toolDur(s.id)}`; }
       else if (this.ghost && el.dataset.ghost) { id = +el.dataset.ghost; extra = '재료가 부족합니다'; }
-      else if (ref[0] === 'a') {
+      else if (ref[0] === 'h') {
+        tt.innerHTML = '왼손 칸<div class="tt-sub">방패를 여기에 놓으면, 오른손에 다른 것을 든 채로 우클릭해서 막을 수 있습니다</div>';
+        tt.classList.remove('hidden');
+        return;
+      } else if (ref[0] === 'a') {
         tt.innerHTML = `${ARMOR_SLOT_NAMES[+ref.slice(1)]} 갑옷 칸<div class="tt-sub">갑옷을 여기에 놓거나, 들고 우클릭해서 입습니다</div>`;
         tt.classList.remove('hidden');
         return;
@@ -869,6 +881,7 @@ class UI {
       if (id === B.TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발';
       if (id === B.MEGA_TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발 · 폭발력과 반경이 TNT의 1.5배';
       if (def.armor) extra = `방어 +${def.armor.def}${def.armor.tough ? `, 방어 강도 +${def.armor.tough}` : ''} · ${ARMOR_SLOT_NAMES[def.armor.slot]} · 들고 우클릭: 착용`;
+      if (def.shield) extra = '우클릭(누르고 있기): 앞에서 오는 공격 막기 · 왼손에 들 수 있음 (F)';
       if (def.egg) extra = `블록에 우클릭: ${MOB_DEFS[def.egg].name} 소환`;
       if (def.tool && def.tool.type === 'hoe') extra = '잔디·흙에 우클릭: 경작지 만들기';
       if (def.plant) extra = (def.food ? `허기 +${def.food.hunger} · ` : '') + '경작지에 우클릭: 심기';
@@ -1000,12 +1013,13 @@ class UI {
     box.classList.toggle('hidden', !box.innerHTML);
   }
 
-  // ---- slot access by reference: i0..i35 inventory, a0..a3 armour, c0..c8 grid, o craft output, fi/ff/fo furnace,
+  // ---- slot access by reference: i0..i35 inventory, a0..a3 armour, h0 the left hand, c0..c8 grid, o craft output, fi/ff/fo furnace,
   // k0..k26 chest, ei/el enchanting table (item, lapis) ----
   slotGet(ref) {
     const t = ref[0];
     if (t === 'i') return this.g.inventory.slots[+ref.slice(1)];
     if (t === 'a') return this.g.inventory.armor[+ref.slice(1)];
+    if (t === 'h') return this.g.inventory.offhand;
     if (t === 'c') return this.grid ? this.grid[+ref.slice(1)] : null;
     if (t === 'k') return this.chest ? this.chest.slots[+ref.slice(1)] : null;
     if (ref === 'ei') return this.ench ? this.ench.item : null;
@@ -1019,6 +1033,7 @@ class UI {
     const t = ref[0];
     if (t === 'i') this.g.inventory.slots[+ref.slice(1)] = s;
     else if (t === 'a') this.g.inventory.armor[+ref.slice(1)] = s;
+    else if (t === 'h') this.g.inventory.offhand = s;
     else if (t === 'c') this.grid[+ref.slice(1)] = s;
     else if (t === 'k') this.chest.slots[+ref.slice(1)] = s;
     else if (ref === 'ei') this.ench.item = s;
@@ -1030,6 +1045,7 @@ class UI {
   accepts(ref, s) {
     if (!s) return true;
     if (ref[0] === 'a') { const a = ITEMS[s.id].armor; return !!a && a.slot === +ref.slice(1) && s.count === 1; }
+    if (ref[0] === 'h') return isShield(s) && s.count === 1;
     if (ref === 'el') return s.id === I.LAPIS;
     if (ref === 'ei') return !s.ench && enchantability(s.id) > 0;
     return ref !== 'ff' || !!FUEL[s.id];
@@ -1078,6 +1094,9 @@ class UI {
       const html = s ? this.slotHTML(s) : `<img class="slot-icon ghost armor-ghost" src="${this.armorGhost[i]}">`;
       if (d._html !== html) { d.innerHTML = html; d._html = html; }
     }
+    const oh = $('inv-offhand').firstElementChild;
+    const html = inv.offhand ? this.slotHTML(inv.offhand) : `<img class="slot-icon ghost armor-ghost" src="${this.shieldGhost}">`;
+    if (oh._html !== html) { oh.innerHTML = html; oh._html = html; }
     $('armor-points').textContent = `방어 ${inv.armorPoints()}`;
   }
 
@@ -1222,6 +1241,7 @@ class UI {
       targets = idx < 9 ? this.invRefs(9, 36) : this.invRefs(0, 9);
       const a = ITEMS[s.id].armor;
       if (a && !this.g.inventory.armor[a.slot]) targets = ['a' + a.slot];   // shift-click puts armour on
+      if (isShield(s) && !this.g.inventory.offhand) targets = ['h0'];              // and a shield on the left arm
       if (this.kind === 'furnace') {
         if (smeltResult(s.id) !== null) targets = ['fi'];
         else if (FUEL[s.id]) targets = ['ff'];
@@ -1238,6 +1258,17 @@ class UI {
     }
     const left = this.moveInto(s, targets);
     if (left <= 0) this.slotSet(ref, null); else s.count = left;
+  }
+
+  // F over a slot: the shield there goes to the left hand, or the one in the left hand goes there
+  swapHovered() {
+    const el = document.querySelector('#screen-inventory [data-slot]:hover'), ref = el && el.dataset.slot;
+    if (!ref || this.cursor || !['i', 'k'].includes(ref[0])) return;
+    const s = this.slotGet(ref), off = this.slotGet('h0');
+    if (!(s ? isShield(s) : off)) return;
+    this.slotSet('h0', s); this.slotSet(ref, off);
+    Sound.equip();
+    this.refreshAfterChange();
   }
 
   onSlotClick(ref, button, shift) {

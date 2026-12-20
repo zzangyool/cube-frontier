@@ -477,6 +477,22 @@ const Sound = {
     this.noiseBurst('bandpass', 2600, 1.5, 0.05, 0.6, 0, 1, d);
     this.tone(1500 + Math.random() * 900, 0.12, 'sine', 0.06, 700, 0.01, d);
   },
+  // a hit stopped by a shield: a dull knock on the boards, the frame ringing a little
+  shieldBlock(x, y, z) {
+    const d = this.spatial(x, y, z, 24);
+    if (!d) return;
+    const v = 0.92 + Math.random() * 0.16;
+    this.noiseBurst('lowpass', 700 * v, 1.2, 0.12, 0.9, 0, 0.9, d);
+    this.tone(190 * v, 0.14, 'triangle', 0.5, 95, 0, d);
+    this.tone(1180 * v, 0.22, 'sine', 0.09, 1060 * v, 0.005, d);
+  },
+  shieldBreak(x, y, z) {
+    const d = this.spatial(x, y, z, 24);
+    if (!d) return;
+    for (let i = 0; i < 4; i++) this.noiseBurst('bandpass', 900 + Math.random() * 900, 2, 0.07, 0.8, i * 0.045, 1, d);
+    this.tone(260, 0.3, 'sawtooth', 0.16, 70, 0, d);
+    this.tone(820, 0.3, 'sine', 0.1, 420, 0.05, d);
+  },
   // reloading: 0 the magazine let go, 1 the new one pushed in, 2 the slide snapping shut
   gunClack(step, x, y, z) {
     const d = x === undefined ? this.sfx : this.spatial(x, y, z, 16);

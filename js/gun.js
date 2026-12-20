@@ -183,8 +183,9 @@ class Bullet {
       for (const pl of g.allPlayers()) {
         if (pl === shooter || !pl.targetable) continue;
         if (Math.abs(x - pl.pos.x) < 0.38 && Math.abs(z - pl.pos.z) < 0.38 && y > pl.pos.y - 0.05 && y < pl.pos.y + 1.85) {
+          const stopped = pl.shields(src);
           pl.damage(this.dmg, `${name}의 총에 맞았습니다`, src, 3, { type: 'projectile', bullet: 1 });
-          this.blood(x, y, z);
+          if (!stopped) this.blood(x, y, z);
           return true;
         }
       }

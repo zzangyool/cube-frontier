@@ -86,6 +86,7 @@ const I = {
   ENDER_PEARL: 392, ENDER_EYE: 393, END_CRYSTAL: 394, CHORUS_FRUIT: 395, DRAGON_BREATH: 396,
   MINECART: 397, BOAT: 398,
   PISTOL: 399, BULLET: 400,
+  SHIELD: 401,
 };
 
 // armour: points per piece and durability multiplier follow the original game
@@ -1685,6 +1686,8 @@ function initRegistry() {
   // the pistol (js/gun.js)
   defItem(I.PISTOL, '권총', { icon: 'pistol', stack: 1, tool: { type: 'gun', tier: 0, speed: 1, dur: 500, attack: 1, atkSpeed: 4 } });
   defItem(I.BULLET, '총알', { icon: 'bullet' });
+  // the shield (js/shield.js)
+  defItem(I.SHIELD, '방패', { icon: 'shield', stack: 1, shield: { dur: 336 } });
   buildIcons();
   initRecipes();
   initSmelting();
@@ -1768,6 +1771,29 @@ const FISH_PAL = {
   puffer: { a: [148, 128, 30], b: [232, 202, 64], c: [250, 240, 164], e: [20, 20, 20] },
 };
 const ARMOR_ICON_KEYS = ['helmet', 'chestplate', 'leggings', 'boots'];
+
+// the shield's face, 14 wide and `rows` high: flat on top and running to a point, a bronze frame around teal boards with a
+// cream chevron and a gold stud. Its icon is drawn from this, and its model is built from it (js/shield.js)
+const SHIELD_PAL = { r: [214, 150, 88], R: [150, 94, 50], t: [32, 124, 128], T: [24, 98, 104], c: [240, 226, 190], g: [250, 204, 84], G: [112, 72, 34] };
+function shieldPattern(rows) {
+  // how far each row reaches from the middle, counted from the point up
+  const taper = [1, 2, 3, 4, 5, 5, 6, 6], half = y => (y < 0 || y >= rows ? 0 : rows - 1 - y < taper.length ? taper[rows - 1 - y] : 7);
+  const mid = Math.floor(rows * 0.4), out = [];
+  for (let y = 0; y < rows; y++) {
+    let s = '';
+    for (let x = 0; x < 14; x++) {
+      const d = x < 7 ? 6 - x : x - 7, h = half(y), stud = d + Math.abs(y - mid), k = y - d - mid;
+      if (d >= h) s += '.';
+      else if (d === h - 1 || d >= half(y + 1) || y === 0) s += y === 0 || x < 7 ? 'r' : 'R';
+      else if (stud <= 1) s += 'g';
+      else if (stud === 2) s += 'G';
+      else if (k === 0 || k === 1) s += 'c';
+      else s += x % 4 < 2 ? 't' : 'T';
+    }
+    out.push(s);
+  }
+  return out;
+}
 
 function drawTemplate(tpl, palette) {
   const c = document.createElement('canvas');
@@ -1896,6 +1922,7 @@ function itemIconCanvas(def) {
     case 'fish': return drawTemplate(ICON_TEMPLATES.fish, FISH_PAL[def.pal]);
     case 'bed': return drawTemplate(ICON_TEMPLATES.bed, { w: [240, 240, 236], r: [176, 30, 34], p: [140, 100, 56] });
     case 'minecart': return drawTemplate(ICON_TEMPLATES.minecart, { a: [40, 40, 44], L: [206, 206, 212], M: [150, 150, 156], d: [96, 96, 102], k: [26, 26, 28], K: [84, 84, 90] });
+    case 'shield': return drawTemplate(shieldPattern(16).map(r => '.' + r + '.'), SHIELD_PAL);
     case 'boat': return drawTemplate(ICON_TEMPLATES.boat, { a: [74, 52, 30], b: [164, 128, 78], c: [120, 90, 52], h: [140, 104, 58] });
   }
   return drawTemplate(ICON_TEMPLATES.stick, { h: [255, 0, 255] });

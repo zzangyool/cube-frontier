@@ -9,7 +9,7 @@
 //  - room code (any web page, even a static one): browsers talk directly over WebRTC. The free PeerJS
 //    cloud server only introduces them; the host's game does the relay's routing itself.
 
-const NET_VERSION = 10;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves; 8: minecarts, boats; 9: mega TNT; 10: the pistol
+const NET_VERSION = 11;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves; 8: minecarts, boats; 9: mega TNT; 10: the pistol; 11: the shield
 const NET_MODES = { s: 'survival', c: 'creative', x: 'spectator' };
 const netMode = m => (m === 'creative' ? 'c' : m === 'spectator' ? 'x' : 's');
 const SNAP_HZ = 15, STATE_HZ = 20;
@@ -96,6 +96,8 @@ class PlayerAvatar {
     this.heldId = 0; this.heldMesh = null;
     this.kick = 0;   // the recoil of their pistol: 1 at a shot, back to 0
     this.reloading = false; this.reloadT = -1;   // seconds into reloading it (-1: not)
+    this.offMesh = null;   // the shield on their left arm
+    this.blocking = false; this.guard = 0; this.shieldKick = 0;   // their shield held up (guard: 0 carried .. 1 up), a hit landing on it
     // name tag
     const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
     ctx.font = 'bold 40px sans-serif';
@@ -138,7 +140,10 @@ class PlayerAvatar {
   // can this player be hurt? (creative and spectator players are invulnerable)
   get vulnerable() { return this.placed && !this.dead && !this.spectator && !this.creative; }
 
-  // o: {x,y,z,yaw,pitch,held,swing,hurt,dead,spec,crea,armor,reload}
+  // does their shield stop something from (at.x, at.z)?
+  shields(at) { return this.blocking && inFront(this.pos, this.tYaw, at); }
+
+  // o: {x,y,z,yaw,pitch,held,swing,hurt,dead,spec,crea,armor,reload,block,off}
   setState(o) {
     this.target.set(o.x, o.y, o.z);
     if (!this.placed) { this.pos.copy(this.target); this.yaw = o.yaw; this.placed = true; }
@@ -152,6 +157,8 @@ class PlayerAvatar {
     this.riding = !!o.ride;
     if (!o.reload) this.reloadT = -1; else if (!this.reloading) this.reloadT = 0;
     this.reloading = !!o.reload;
+    this.blocking = !!o.block;
+    if (!!o.off !== !!this.offMesh) this.setOff(!!o.off);
     this.setHook(o.hook || null);
     if (o.held !== this.heldId) this.setHeld(o.held || 0);
     if (o.armor) this.setArmor(o.armor);
@@ -180,10 +187,16 @@ class PlayerAvatar {
     });
   }
 
+  setOff(on) {
+    if (this.offMesh) { this.armL.remove(this.offMesh); this.offMesh.material.dispose(); this.offMesh = null; }
+    if (on) this.armL.add(this.offMesh = makeShieldMesh());
+  }
+
   setHeld(id) {
     this.heldId = id;
-    if (this.heldMesh) { this.handHolder.remove(this.heldMesh); this.heldMesh.material.dispose(); if (this.heldMesh.userData.flat) this.heldMesh.geometry.dispose(); this.heldMesh = null; }
+    if (this.heldMesh) { this.heldMesh.parent.remove(this.heldMesh); this.heldMesh.material.dispose(); if (this.heldMesh.userData.flat) this.heldMesh.geometry.dispose(); this.heldMesh = null; }
     if (!id || !ITEMS[id]) return;
+    if (id === I.SHIELD) { this.armR.add(this.heldMesh = makeShieldMesh()); return; }   // (placed by update)
     const tool = id === I.PISTOL ? null : makeToolInHand(id), m = id === I.PISTOL ? makeGunMesh() : tool || makeItemMesh(id, this.game.atlasTex);
     // the pistol's barrel goes on along the arm
     if (id === I.PISTOL) { m.scale.setScalar(0.42); m.rotation.set(-Math.PI / 2, 0, Math.PI); m.position.set(0, -0.12, 0.1); }
@@ -228,6 +241,13 @@ class PlayerAvatar {
       this.armL.rotation.z = -0.6 * reach;
       poseGun(this.heldMesh, this.kick, false, p);
     }
+    // a shield is held up in front, where they look
+    this.guard += ((this.blocking ? 1 : 0) - this.guard) * Math.min(1, dt * 14);
+    this.shieldKick = Math.max(0, this.shieldKick - dt * 6);
+    this.armR.rotation.z = 0;
+    const main = this.heldId === I.SHIELD;
+    if (main) poseShieldArm(this.heldMesh, this.armR, -1, this.guard, this.pitch, this.shieldKick);
+    if (this.offMesh) poseShieldArm(this.offMesh, this.armL, 1, main ? 0 : this.guard, this.pitch, main ? 0 : this.shieldKick);
     this.head.rotation.x = -this.pitch;
     this.root.position.copy(this.pos);
     this.root.rotation.y = this.yaw + Math.PI;
@@ -254,10 +274,12 @@ class PlayerAvatar {
     const red = this.hurtT > 0 || this.dead;
     this.mat.color.setRGB(br, red ? br * 0.4 : br, red ? br * 0.4 : br);
     if (this.heldMesh) this.heldMesh.material.color.setRGB(br, br, br);
+    if (this.offMesh) this.offMesh.material.color.setRGB(br, br, br);
   }
 
   dispose() {
     this.setHeld(0);
+    this.setOff(false);
     this.setHook(null);
     this.game.scene.remove(this.root);
     this.root.traverse(o => { if (o.isMesh) o.geometry.dispose(); });
@@ -367,21 +389,35 @@ class RemotePlayer {
     this.ready = true;
     // riding: where their vehicle is now
     if (Array.isArray(m.vh) && this.game.vehicles) this.game.vehicles.riderState(this, m.vh.map(Number));
-    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', crea: this.mode === 'creative', armor: this.armor, sleep: sleeping, hook: this.hook, ride: !!this.riding, reload: this.flags & 16 });
+    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', crea: this.mode === 'creative', armor: this.armor, sleep: sleeping, hook: this.hook, ride: !!this.riding, reload: this.flags & 16, block: this.flags & 32, off: this.flags & 64 });
   }
+
+  // is their raised shield between them and something at (at.x, at.z)?
+  shields(at) { return !!(this.flags & 32) && inFront(this.pos, this.yaw, at); }
 
   // a monster or arrow hit this friend: their own game applies it (armour of invulnerability, knockback)
   damage(n, cause, src, kb, opt) {
     if (!this.targetable || n <= 0) return false;
-    const o = opt ? { type: opt.type, fire: opt.fire, effect: opt.effect || undefined, bullet: opt.bullet } : undefined;
+    // stopped by their shield: their game only wears it
+    if (src && !(opt && opt.raw) && this.shields(src)) {
+      this.net.send({ t: 'shield', to: this.id, n: r2(n), axe: opt && opt.axe ? 1 : 0 });
+      if (opt && opt.by) {
+        this.game.mobs.ownerHurt(this, opt.by);
+        if (!opt.type) shieldPush(opt.by, this.pos);
+      }
+      this.avatar.shieldKick = 1;
+      this.game.worldFx('shield', ...shieldSpot(this));
+      return false;
+    }
+    const o = opt ? { type: opt.type, fire: opt.fire, effect: opt.effect || undefined, bullet: opt.bullet, axe: opt.axe || undefined } : undefined;
     this.net.send({ t: 'hurt', to: this.id, n, cause, src: src ? { x: r2(src.x), z: r2(src.z) } : null, kb, o });
     if (opt && opt.by && this.game.mobs) this.game.mobs.ownerHurt(this, opt.by);
     this.avatar.hurtT = 0.3;
     return true;
   }
 
-  blast(dmg, push, cause) {
-    this.net.send({ t: 'blast', to: this.id, n: dmg, v: push.map(r2), cause });
+  blast(dmg, push, cause, from) {
+    this.net.send({ t: 'blast', to: this.id, n: dmg, v: push.map(r2), cause, from });
   }
 
   intersectsBlock(x, y, z) {
@@ -888,7 +924,7 @@ class NetHost extends NetConn {
     const rp = t.rp, a = rp.avatar;
     if (!rp.targetable || a.hitCool > 0) return false;
     a.hitCool = PVP_COOL;
-    return rp.damage(dmg, `${this.name}에게 살해당했습니다`, this.game.player.pos, kb, { fire });
+    return rp.damage(dmg, `${this.name}에게 살해당했습니다`, this.game.player.pos, kb, { fire, axe: holdsAxe(this.game.inventory.held) });
   }
 
   // a friend hit another player (id 0: the host)
@@ -904,7 +940,7 @@ class NetHost extends NetConn {
       if (target.avatar.hitCool > 0) return;
       target.avatar.hitCool = PVP_COOL;
     }
-    target.damage(dmg, `${rp.name}에게 살해당했습니다`, { x: rp.pos.x, z: rp.pos.z }, kb, { fire: Math.min(+m.fire || 0, 8) });
+    target.damage(dmg, `${rp.name}에게 살해당했습니다`, { x: rp.pos.x, z: rp.pos.z }, kb, { fire: Math.min(+m.fire || 0, 8), axe: holdsAxe({ id: rp.held }) });
   }
 
   // a friend opens a furnace or a chest: they get its contents and nobody else can open it meanwhile
@@ -1096,16 +1132,19 @@ class NetHost extends NetConn {
 
   sendSnapshots() {
     const g = this.game, p = g.player;
-    // flags: 1 swing, 2 hurt, 4 dead, 8 spectator (invisible), 16 creative (can't be hurt), 32 asleep, 64 riding, 128 reloading;
+    // flags: 1 swing, 2 hurt, 4 dead, 8 spectator (invisible), 16 creative (can't be hurt), 32 asleep, 64 riding, 128 reloading,
+    // 256 shield held up, 512 a shield on the left arm;
     // then worn armour and the fishing bobber
     const hk = g.hook ? [r2(g.hook.pos.x), r2(g.hook.pos.y), r2(g.hook.pos.z)] : 0;
     const players = [[0, this.name, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(p.yaw), r2(p.pitch),
-      g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0) | (g.mode === 'creative' ? 16 : 0) | (p.sleep ? 32 : 0) | (g.riding ? 64 : 0) | (g.reloadGun ? 128 : 0),
+      g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0) | (g.mode === 'creative' ? 16 : 0) | (p.sleep ? 32 : 0) | (g.riding ? 64 : 0) | (g.reloadGun ? 128 : 0) |
+        (g.blocking ? 256 : 0) | (g.inventory.offhand ? 512 : 0),
       g.inventory.armorIds(), hk]];
     for (const rp of this.remotes.values()) {
       if (!rp.ready) continue;
       players.push([rp.id, rp.name, r2(rp.pos.x), r2(rp.pos.y), r2(rp.pos.z), r2(rp.yaw), r2(rp.pitch), rp.held,
-        (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0) | (rp.mode === 'creative' ? 16 : 0) | (rp.sleeping ? 32 : 0) | (rp.riding ? 64 : 0) | (rp.flags & 16 ? 128 : 0), rp.armor, rp.hook || 0]);
+        (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0) | (rp.mode === 'creative' ? 16 : 0) | (rp.sleeping ? 32 : 0) | (rp.riding ? 64 : 0) | (rp.flags & 16 ? 128 : 0) |
+        (rp.flags & 32 ? 256 : 0) | (rp.flags & 64 ? 512 : 0), rp.armor, rp.hook || 0]);
     }
     const mobs = [], items = [], tnts = [], arrows = [], orbs = [];
     for (const m of g.mobs.mobs) {
@@ -1245,7 +1284,9 @@ class NetClient extends NetConn {
         g.ui.refreshTrade();
         break;
       }
-      case 'blast': applyBlast(g, m.n, m.v, m.cause); break;
+      case 'blast': applyBlast(g, m.n, m.v, m.cause, m.from); break;
+      // the host saw a hit stopped by this player's shield
+      case 'shield': g.wearShield(+m.n || 0, !!m.axe); break;
       case 'fx':
         for (const e of m.e) {
           if (e[0] === 'mob') Sound.mob(e[1], e[2], e[3], e[4], e[5]);
@@ -1295,9 +1336,11 @@ class NetClient extends NetConn {
   hitPlayer(t, dmg, kb, fire) {
     const a = t.avatar;
     if (!a.vulnerable || a.hitCool > 0) return false;
-    a.hitCool = PVP_COOL; a.hurtT = 0.3;
+    const stopped = a.shields(this.game.player.pos);   // (as it looks from here; the host decides)
+    a.hitCool = PVP_COOL;
+    if (!stopped) a.hurtT = 0.3;
     this.send({ t: 'pvp', id: t.id, dmg: r2(dmg), kb: r2(kb), fire: fire || 0 });
-    return true;
+    return !stopped;
   }
 
   spawnItem(stack, x, y, z, vx, vy, vz, pd) {
@@ -1344,7 +1387,8 @@ class NetClient extends NetConn {
       this.send({
         t: 's', p: [r2(pl.pos.x), r2(pl.pos.y), r2(pl.pos.z)], v: [r2(pl.vel.x), r2(pl.vel.y), r2(pl.vel.z)], r: [r2(pl.yaw), r2(pl.pitch)],
         h: r2(pl.health), d: dead ? 1 : 0, i: g.inventory.held ? g.inventory.held.id : 0,
-        f: (g.hand.swinging ? 1 : 0) | (pl.hurtTime > 0 ? 2 : 0) | (pl.flying ? 4 : 0) | (pl.sleep ? 8 : 0) | (g.reloadGun ? 16 : 0), room: this.room(),
+        f: (g.hand.swinging ? 1 : 0) | (pl.hurtTime > 0 ? 2 : 0) | (pl.flying ? 4 : 0) | (pl.sleep ? 8 : 0) | (g.reloadGun ? 16 : 0) |
+          (g.blocking ? 32 : 0) | (g.inventory.offhand ? 64 : 0), room: this.room(),
         md: netMode(g.mode), ar: g.inventory.armorIds(),
         hk: g.hook ? [r2(g.hook.pos.x), r2(g.hook.pos.y), r2(g.hook.pos.z)] : undefined,
         vh: g.riding ? vehicleState(g.riding) : undefined,
@@ -1384,7 +1428,7 @@ class NetClient extends NetConn {
       }
       for (const [k, o] of map) if (!seen.has(k)) { o.dispose(); map.delete(k); }
     };
-    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, sleep: r[8] & 32, ride: r[8] & 64, reload: r[8] & 128, armor: r[9], hook: r[10] || null }));
+    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, sleep: r[8] & 32, ride: r[8] & 64, reload: r[8] & 128, block: r[8] & 256, off: r[8] & 512, armor: r[9], hook: r[10] || null }));
     if (g.vehicles) g.vehicles.applySnapshot(m.v || []);
     sync(this.orbs, m.o || [], r => new OrbProxy(g, r[1], r[2], r[3], r[4]), (o, r) => o.target.set(r[1], r[2], r[3]));
     g.mobs.applySnapshot(m.m);

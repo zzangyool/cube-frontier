@@ -2045,6 +2045,7 @@ class Arrow {
     this.flame = !!opt.fire; this.punch = opt.punch || 0;
     this.pickup = fromPlayer && !opt.noPickup && (owner ? owner.mode : this.game.mode) === 'survival';
     this.stuck = false; this.life = 0;
+    this.spent = false;   // bounced off a shield: it only falls to the ground now
     this.mat = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.mesh = new THREE.Mesh(ARROW_GEO, this.mat);
     this.game.scene.add(this.mesh);
@@ -2054,6 +2055,17 @@ class Arrow {
   orient() {
     this.mesh.position.copy(this.pos);
     if (this.vel.lengthSq() > 1e-4) this.mesh.lookAt(this.pos.x + this.vel.x, this.pos.y + this.vel.y, this.pos.z + this.vel.z);
+  }
+
+  // it hit a player; true: their shield stopped it and it bounced off
+  hitPlayer(pl, dmg, cause, kb, opt, x, y, z) {
+    const src = { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, stopped = pl.shields(src);
+    pl.damage(dmg, cause, src, kb, opt);
+    if (!stopped) { Sound.arrowHit(x, y, z); return false; }
+    this.vel.multiplyScalar(-0.1);
+    this.spent = true; this.flame = false;
+    this.orient();
+    return true;
   }
 
   dispose() { this.game.scene.remove(this.mesh); this.mat.dispose(); }
@@ -2091,13 +2103,11 @@ class Arrow {
       const speedTick = this.vel.length() / 20;
       let dmg = Math.ceil(speedTick * this.base);
       if (this.crit) dmg += rnd(0, Math.floor(dmg / 2) + 1);
-      if (!this.fromPlayer) {
+      if (this.spent) { /* hurts nobody any more */ } else if (!this.fromPlayer) {
         for (const pl of g.allPlayers()) {
           if (!pl.targetable) continue;
           if (Math.abs(nx - pl.pos.x) < 0.38 && Math.abs(nz - pl.pos.z) < 0.38 && ny > pl.pos.y - 0.05 && ny < pl.pos.y + 1.85) {
-            pl.damage(dmg, MOB_DEFS.skeleton.cause, { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, 3.5, { type: 'projectile', by: this.shooter });
-            Sound.arrowHit(nx, ny, nz);
-            return false;
+            return this.hitPlayer(pl, dmg, MOB_DEFS.skeleton.cause, 3.5, { type: 'projectile', by: this.shooter }, nx, ny, nz);
           }
         }
         // monsters' arrows also hit villagers, iron golems and wolves
@@ -2117,9 +2127,7 @@ class Arrow {
           for (const pl of g.allPlayers()) {
             if (pl === shooter || !pl.targetable) continue;
             if (Math.abs(nx - pl.pos.x) < 0.38 && Math.abs(nz - pl.pos.z) < 0.38 && ny > pl.pos.y - 0.05 && ny < pl.pos.y + 1.85) {
-              pl.damage(dmg, `${name}의 화살에 맞았습니다`, { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, 3.5 + this.punch * 4, { type: 'projectile', fire: this.flame ? 5 : 0 });
-              Sound.arrowHit(nx, ny, nz);
-              return false;
+              return this.hitPlayer(pl, dmg, `${name}의 화살에 맞았습니다`, 3.5 + this.punch * 4, { type: 'projectile', fire: this.flame ? 5 : 0 }, nx, ny, nz);
             }
           }
         }

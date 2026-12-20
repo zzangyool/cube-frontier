@@ -172,8 +172,8 @@ function explode(game, x, y, z, power, source, opts) {
     if (diff === 0) dmg = 0; else if (diff === 1) dmg = Math.min(dmg / 2 + 1, dmg); else if (diff === 3) dmg *= 1.5;
     const k = r.impact * 16;
     const push = [r.nx * k, r.ny * k + r.impact * 4, r.nz * k];
-    if (local) applyBlast(game, dmg, push, cause);
-    else p.blast(dmg, push, cause);
+    if (local) applyBlast(game, dmg, push, cause, { x, z });
+    else p.blast(dmg, push, cause, { x: r2(x), z: r2(z) });
   }
   if (game.mobs) for (const m of game.mobs.mobs) {
     if (!m.alive) continue;
@@ -243,15 +243,15 @@ function explode(game, x, y, z, power, source, opts) {
   if (game.net && game.net.isHost) game.net.fx(['boom', x, y, z, power]);
 }
 
-// knockback + damage from a blast to the player of this game
-function applyBlast(game, dmg, push, cause) {
+// knockback + damage from a blast to the player of this game; from: {x, z} of the blast (a shield towards it stops the damage)
+function applyBlast(game, dmg, push, cause, from) {
   const p = game.player;
   if (game.mode !== 'spectator' && (!p.flying || game.mode !== 'creative')) {
     p.vel.x += push[0]; p.vel.y += push[1]; p.vel.z += push[2];
     p.onGround = false;
   }
   p.invuln = 0;
-  if (dmg > 0) p.damage(dmg, cause, null, 0, { type: 'explosion' });
+  if (dmg > 0) p.damage(dmg, cause, null, 0, { type: 'explosion', from });
 }
 
 // sound, smoke, flash and screen shake (also played by LAN friends for the host's explosions)

@@ -18,6 +18,10 @@ class Hand {
     this.aim = 0;        // the pistol: 0 at the hip .. 1 down the sights
     this.kick = 0;       // its recoil: 1 at the shot, back to 0 before the next one
     this.flash = null;   // the flash at its muzzle
+    this.off = null;     // the shield on the left arm
+    this.offEquip = 0;
+    this.guard = 0;      // the shield in use: 0 carried .. 1 held up
+    this.shieldKick = 0; // a hit landing on it: 1, back to 0
     // arm
     const armGeo = new THREE.BoxGeometry(0.16, 0.16, 0.62);
     this.armMat = new THREE.MeshBasicMaterial({ color: 0xd9a77e });
@@ -44,7 +48,8 @@ class Hand {
       this.obj.scale.setScalar(0.4);
       this.obj.position.set(0.3, -0.25, -0.62);
       this.obj.rotation.set(0.03, 0.1, 0);
-    } else if (id <= 0) {
+    } else if (id === I.SHIELD) this.obj = makeShieldMesh();   // (placed by update)
+    else if (id <= 0) {
       this.obj = this.arm;
       this.obj.position.set(0.46, -0.44, -0.78);
       this.obj.rotation.set(0.32, -0.18, 0.05);
@@ -63,6 +68,13 @@ class Hand {
     this.basePos = this.obj.position.clone();
     this.baseRot = this.obj.rotation.clone();
     this.root.add(this.obj);
+  }
+
+  // the shield on the left arm, or none
+  setShield(on) {
+    if (on === !!this.off) return;
+    if (on) { this.root.add(this.off = makeShieldMesh()); this.offEquip = 1; }
+    else { this.root.remove(this.off); this.off.material.dispose(); this.off = null; }
   }
 
   doSwing() { this.swinging = true; if (this.swing > 0.5 || this.swing === 0) this.swing = 0.0001; }
@@ -108,7 +120,16 @@ class Hand {
       if (k === 1) this.flash.rotation.z = Math.random() * Math.PI;
     }
     this.kick = Math.max(0, k - dt * 5);
+    // the shields: the one in use comes up in front
+    const up = this.game.shieldUp, main = this.itemId === I.SHIELD;
+    this.guard += ((up ? 1 : 0) - this.guard) * Math.min(1, dt * 14);
+    if (this.guard < 0.004) this.guard = 0;
+    this.offEquip = Math.max(0, this.offEquip - dt * 5);
+    if (main) poseShieldView(o, 1, this.guard, this.shieldKick, this.equip + s * 0.4, bx, by);
+    if (this.off) poseShieldView(this.off, -1, main ? 0 : this.guard, main ? 0 : this.shieldKick, this.offEquip, bx, by);
+    this.shieldKick = Math.max(0, this.shieldKick - dt * 6);
     const c = Math.max(0.12, brightness);
+    if (this.off) this.off.material.color.setRGB(c, c, c);
     if (o === this.arm) o.material.color.setRGB(0.85 * c, 0.65 * c, 0.5 * c);
     else if (o.material) o.material.color.setRGB(c, c, c);
   }

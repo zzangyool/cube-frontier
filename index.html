@@ -41,6 +41,7 @@
       </div>
       <div id="xp-row"><div id="xp-bar"><div id="xp-fill"></div></div><div id="xp-level"></div></div>
       <div id="hotbar"></div>
+      <div id="offhand" class="hidden"></div>
     </div>
     <!-- playing by touch: a joystick, and buttons for what the keys and the mouse do; t-play: not for spectators -->
     <div id="touch-ui">
@@ -60,6 +61,7 @@
         </div>
         <div class="t-row">
           <div id="t-fly" class="t-btn t-small" role="button"></div>
+          <div id="t-shield" class="t-btn t-small hidden" role="button"></div>
           <div id="t-down" class="t-btn t-round t-mid" role="button"></div>
           <div id="t-jump" class="t-btn t-round t-mid" role="button"></div>
         </div>
@@ -190,6 +192,8 @@
         <tr><td>Space 두 번 / F</td><td>(크리에이티브) 비행 켜기/끄기</td></tr>
         <tr><td>G</td><td>게임 모드 바꾸기: 서바이벌 → 크리에이티브 → 관전</td></tr>
         <tr><td>우클릭 (갑옷 / 스폰 알)</td><td>갑옷 입기 / 블록 위에 몹 소환</td></tr>
+        <tr><td>우클릭 (방패)</td><td>누르고 있기: 앞에서 오는 공격 막기</td></tr>
+        <tr><td>F</td><td>(서바이벌) 방패를 왼손에 들기 / 넣기</td></tr>
         <tr><td>좌클릭 / 우클릭 (권총)</td><td>발사 · 4발을 다 쓰면 재장전 / 조준(누르고 있기)</td></tr>
         <tr><td>우클릭 (괭이 / 씨앗)</td><td>잔디·흙을 경작지로 / 경작지에 심기</td></tr>
         <tr><td>우클릭 (상자 / 침대 / 마법 부여대)</td><td>열기 / 밤에 잠자기 / 마법 부여</td></tr>
@@ -206,13 +210,14 @@
         <tr><td>왼쪽 아래 조이스틱</td><td>이동 · 앞으로 원 밖까지 밀기: 달리기(빠른 비행)</td></tr>
         <tr><td>화면 스와이프</td><td>시점 회전</td></tr>
         <tr><td>부수기</td><td>좌클릭: 블록 파괴(누르고 있기) · 공격 · 권총 발사</td></tr>
-        <tr><td>놓기·사용</td><td>우클릭: 설치 · 사용 · 먹기 · 활 당기기 · 권총 조준(누르고 있기)</td></tr>
+        <tr><td>놓기·사용</td><td>우클릭: 설치 · 사용 · 먹기 · 활 당기기 · 권총 조준 · 방패로 막기(누르고 있기)</td></tr>
         <tr><td>버튼을 누른 채 끌기</td><td>누른 채로 시점 회전 (캐면서 조준, 활 조준)</td></tr>
         <tr><td>점프</td><td>점프 / 수영 / (비행 중) 상승 · (크리에이티브) 두 번: 비행 켜기/끄기</td></tr>
         <tr><td>하강 · 내리기</td><td>(비행 중) 하강 · (마인카트·보트) 내리기</td></tr>
         <tr><td>핫바 탭 / 이전 칸 · 다음 칸</td><td>핫바 슬롯 선택</td></tr>
         <tr><td>인벤토리 / 버리기</td><td>인벤토리 열기 / 1개 버리기(길게 누르기: 전부)</td></tr>
         <tr><td>비행 / 선택</td><td>(크리에이티브) 비행 켜기/끄기 / 바라보는 블록 선택</td></tr>
+        <tr><td>방패</td><td>(방패가 있을 때) 방패를 왼손에 들기 / 넣기</td></tr>
         <tr><td>오른쪽 위 버튼</td><td>게임 모드 · 채팅 · 일시정지 ❚❚</td></tr>
         <tr><td>인벤토리: 탭</td><td>집기/놓기 (좌클릭)</td></tr>
         <tr><td>인벤토리: 길게 누르기</td><td>반 나누기/하나 놓기 (우클릭)</td></tr>
@@ -282,7 +287,7 @@
       </div>
       <div class="inv-right">
         <div id="container-area"></div>
-        <div class="armor-row"><div class="inv-title">갑옷</div><div id="inv-armor" class="slot-grid armor"></div><span id="armor-points"></span></div>
+        <div class="armor-row"><div class="inv-title">갑옷</div><div id="inv-armor" class="slot-grid armor"></div><span id="armor-points"></span><div class="inv-title offhand-title">왼손</div><div id="inv-offhand"><div class="slot" data-slot="h0"></div></div></div>
         <div class="inv-title">인벤토리</div>
         <div id="inv-main" class="slot-grid"></div>
         <div class="inv-gap"></div>
@@ -337,6 +342,7 @@
   <script src="js/explosion.js"></script>
   <script src="js/vehicles.js"></script>
   <script src="js/gun.js"></script>
+  <script src="js/shield.js"></script>
   <script src="vendor/peerjs.min.js"></script>
   <script src="js/net.js"></script>
   <script src="js/weather.js"></script>

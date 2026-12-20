@@ -236,7 +236,7 @@ class Game {
     this.vehicles = new VehicleManager(this);
     this.vehicles.load(data.vehicles);
     this.riding = null;   // the minecart or boat this player sits in
-    this.attackTimer = 10; this.bowCharge = 0; this.gunCool = 0; this.gunClick = false; this.reloadGun = null; this.reloadT = 0; this.targetMob = null; this.targetPlayer = null;
+    this.attackTimer = 10; this.bowCharge = 0; this.gunCool = 0; this.gunClick = false; this.reloadGun = null; this.reloadT = 0; this.lowerShield(); this.shieldCool = 0; this.targetMob = null; this.targetPlayer = null;
     this.furnaces = new Map(Object.entries(data.furnaces || {}));
     this.chests = new Map(Object.entries(data.chests || {}));
     this.fluids.clear();
@@ -810,12 +810,10 @@ class Game {
     this.state = 'dead';
     Sound.death();
     const p = this.player.pos;
-    for (const s of [...this.inventory.slots, ...this.inventory.armor]) {
+    for (const s of [...this.inventory.slots, ...this.inventory.armor, this.inventory.offhand]) {
       if (s) this.spawnItem(s, p.x, p.y + 1, p.z, (Math.random() - 0.5) * 6, 3 + Math.random() * 3, (Math.random() - 0.5) * 6);
     }
-    this.inventory.slots.fill(null);
-    this.inventory.armor.fill(null);
-    this.inventory.changed();
+    this.inventory.clear();
     // experience is dropped as orbs (7 per level, up to 100)
     if (this.mode === 'survival') this.spawnOrbs(p.x, p.y + 0.5, p.z, this.player.deathXP);
     this.mouse.left = this.mouse.right = false;
@@ -990,7 +988,7 @@ class Game {
   // this player picked up experience: mending repairs worn or held gear first (2 durability per point)
   gainXP(n) {
     const inv = this.inventory, p = this.player;
-    const menders = [inv.held, ...inv.armor].filter(s => s && enchLevel(s, 'mending') && s.dur !== undefined && s.dur < toolDur(s.id));
+    const menders = [inv.held, inv.offhand, ...inv.armor].filter(s => s && enchLevel(s, 'mending') && s.dur !== undefined && s.dur < toolDur(s.id));
     if (menders.length) {
       const s = menders[Math.floor(Math.random() * menders.length)], full = toolDur(s.id);
       const fix = Math.min(n * 2, full - s.dur);
@@ -1128,13 +1126,14 @@ class Game {
       else if (code === 'F3') this.ui.toggleDebug();
       else if (code === 'KeyT' || code === 'Enter') { e.preventDefault(); this.openChat(); }
       else if (code === 'Slash' || code === 'NumpadDivide') { e.preventDefault(); this.openChat('/'); }
-      else if (code === 'KeyF' && this.mode === 'creative') this.toggleFly();
+      else if (code === 'KeyF') { if (this.mode === 'creative') this.toggleFly(); else if (!spec) this.swapShield(); }
       else if (code === 'Space') this.tapJump();
       else if (code === 'Escape' && (!this.locked || this.noLock || this.touch.on)) this.pause();
     } else if (st === 'chat') {
       if (code === 'Escape') this.closeChat('');   // chat box lost focus
     } else if (st === 'inventory') {
       if (code === 'KeyE' || code === 'Escape') this.closeInventory();
+      else if (code === 'KeyF' && !e.repeat) this.ui.swapHovered();
     } else if (st === 'paused') {
       if (code === 'Escape' && !this.ui.isSettingsOpen()) this.resume();
     }
@@ -1152,6 +1151,7 @@ class Game {
   pressMouse(button) {
     Sound.init();
     if (this.mode === 'spectator') return;   // spectators only watch
+    if (button === 0 && this.shieldUp) return;   // no hitting or digging from behind a raised shield
     this.clickSeen[button] = false;
     this.lateUp[button] = false;
     if (button === 0 && this.holdingGun) this.gunClick = true;   // fires at the next tick: a pistol doesn't hit or dig
@@ -2196,6 +2196,69 @@ class Game {
     if (p >= 1) this.reloadGun = null;
   }
 
+  // ---------- the shield (js/shield.js) ----------
+  // shieldT: seconds since it went up (0: down); shieldUse: the shield that is up; shieldCool: seconds an axe blow still keeps it down
+  get shieldUp() { return this.shieldT > 0; }
+  get blocking() { return this.shieldT >= SHIELD_RAISE; }
+
+  // the right mouse button, when it has nothing else to do
+  raiseShield() {
+    const s = this.inventory.shield;
+    if (!s || this.shieldCool > 0 || this.shieldUp || this.player.sleep) return;
+    this.shieldUse = s; this.shieldT = 1e-6;
+    this.breakProgress = 0;
+  }
+
+  lowerShield() { this.shieldT = 0; this.shieldUse = null; }
+
+  // it stays up while the button is held and the shield is in hand (a bow or a pistol in the main hand takes the button over)
+  updateShield(dt) {
+    this.shieldCool = Math.max(0, this.shieldCool - dt);
+    if (!this.shieldUp) return;
+    const inv = this.inventory, held = inv.held;
+    if (this.mouse.right && this.state === 'playing' && !this.player.sleep && (held === this.shieldUse ||
+      (inv.offhand === this.shieldUse && !(held && (held.id === I.BOW || held.id === I.PISTOL))))) this.shieldT += dt;
+    else this.lowerShield();
+  }
+
+  // a hit of n damage from `at` met the raised shield: true, and the shield takes it (opt as for Player.damage)
+  blockHit(n, at, opt) {
+    const p = this.player;
+    if (!p.shields(at)) return false;
+    if (opt && opt.by) {
+      this.mobs.ownerHurt(p, opt.by);
+      if (!opt.type) shieldPush(opt.by, p.pos);
+    }
+    this.worldFx('shield', ...shieldSpot(p));
+    this.wearShield(n, opt && opt.axe);
+    return true;
+  }
+
+  wearShield(n, axe) {
+    const p = this.player, s = this.shieldUse;
+    this.hand.shieldKick = 1;
+    if (!s) return;
+    const broke = this.inventory.damageShield(s, shieldWear(n));
+    if (!broke && !axe) return;
+    this.lowerShield();
+    if (axe) this.shieldCool = SHIELD_DISABLE;
+    this.worldFx('shieldbreak', ...shieldSpot(p));
+    this.ui.toast(broke ? '방패가 부서졌습니다!' : `도끼에 맞아 ${SHIELD_DISABLE}초 동안 방패를 쓸 수 없습니다`);
+  }
+
+  // F: the shield onto the left arm, from the main hand or else from anywhere in the inventory; and off it again, into the
+  // main hand when that is empty (or holds another shield), or else into the inventory
+  swapShield() {
+    const inv = this.inventory, held = inv.held, off = inv.offhand;
+    let i = inv.selected;
+    if (off ? held && !isShield(held) : !isShield(held)) i = inv.slots.findIndex(off ? s => !s : isShield);
+    if (i < 0) { this.ui.toast(off ? '방패를 넣을 빈칸이 없습니다' : '방패가 없습니다'); return; }
+    this.lowerShield();
+    inv.offhand = inv.slots[i]; inv.slots[i] = off;
+    inv.changed();
+    Sound.equip();
+  }
+
   // short "pop" when a block is placed: a slightly larger ghost cube shrinking onto the block
   spawnPlaceFx(x, y, z, id) {
     const br = lightBrightness(this.world, x + 0.5, y + 1.2, z + 0.5, this.sky.daylight);
@@ -2261,7 +2324,7 @@ class Game {
     this.gunCool = Math.max(0, this.gunCool - dt);
 
     // ----- breaking -----
-    if (this.mouse.left && hit && !this.holdingGun) {
+    if (this.mouse.left && hit && !this.holdingGun && !this.shieldUp) {
       const key = hit.x + ',' + hit.y + ',' + hit.z;
       if (key !== this.breakKey) { this.breakKey = key; this.breakProgress = 0; }
       const def = BLOCKS[hit.id];
@@ -2297,7 +2360,8 @@ class Game {
       this.crack.visible = true;
     } else this.crack.visible = false;
 
-    // ----- placing / eating / bow / pistol / shears -----
+    // ----- placing / eating / bow / pistol / shears / shield -----
+    if (this.shieldUp) { this.bowCharge = 0; this.hand.pull = 0; this.gunClick = false; this.eatTimer = 0; return; }
     const held = this.inventory.held;
     const food = held && ITEMS[held.id].food;
     if (held && held.id === I.BOW) {
@@ -2306,6 +2370,7 @@ class Game {
         this.hand.pull = this.bowPower();
       } else if (this.bowCharge > 0 && !this.mouse.right) this.releaseBow();
       else { this.bowCharge = 0; this.hand.pull = 0; }
+      if (this.mouse.right && !this.bowCharge) this.raiseShield();   // no arrows
       return;
     }
     this.bowCharge = 0; this.hand.pull = 0;
@@ -2374,9 +2439,9 @@ class Game {
       } else if (this.placeCooldown <= 0) {
         const once = interactive || (hd && (hd.armor || hd.egg || hd.places || hd.vehicle || held.id === I.BUCKET || held.id === I.BED || held.id === I.FIRE_CHARGE || held.id === I.FLINT_AND_STEEL || held.id === I.END_CRYSTAL));   // one use per click
         if (this.tryPlace()) { this.placeCooldown = 0.22; if (once) this.mouse.right = false; }
-        else this.placeCooldown = 0.1;
+        else { this.placeCooldown = 0.1; this.raiseShield(); }
         if (this.state !== 'playing') this.mouse.right = false;
-      }
+      } else if (this.targetMob) this.raiseShield();   // a mob the item in hand does nothing to
     } else this.eatTimer = 0;
   }
 
@@ -2606,6 +2671,7 @@ class Game {
         if (!h || h.id !== I.FISHING_ROD || st === 'dead' || !this.hook.update(dt, this.rodTip())) this.dropHook();
       }
       this.updateReload(dt);
+      this.updateShield(dt);
       if (st === 'playing') {
         this.updateInteraction(dt);
         for (const b of [0, 1, 2]) { this.clickSeen[b] = true; if (this.lateUp[b]) this.releaseMouse(b); }
@@ -2689,6 +2755,7 @@ class Game {
     // hand
     const held = this.inventory.held;
     this.hand.setItem(held ? held.id : 0);
+    this.hand.setShield(!!this.inventory.offhand);
     const hb = lightBrightness(this.world, p.pos.x, p.pos.y + 1.5, p.pos.z, this.sky.daylight);
     this.hand.update(dt, hb, moving, p.sprinting);
 
@@ -2851,6 +2918,9 @@ function playWorldFx(g, kind, x, y, z) {
     // an X더맨 (or a pearl's thrower, or the dragon egg) vanishing or appearing
     case 'ender': Sound.enderTp(x, y, z); for (let i = 0; i < 24; i++) P.emit(x + (R() - 0.5) * 0.8, y + (R() - 0.5) * 2.4, z + (R() - 0.5) * 0.8, 0.6 + R() * 0.3, 0.15, 0.85, (R() - 0.5) * 2, (R() - 0.5) * 2, (R() - 0.5) * 2, 0.7 + R() * 0.4, 0); break;
     case 'eyebreak': Sound.glass(x, y, z); burst(16, () => [0.3, 0.7 + R() * 0.3, 0.5], 3, 2, 0.7, 8); break;
+    // a hit stopped by a shield; a shield broken, or knocked aside by an axe
+    case 'shield': Sound.shieldBlock(x, y, z); burst(5, () => [1, 0.8 + R() * 0.2, 0.45], 4, 1.2, 0.25, 8); break;
+    case 'shieldbreak': Sound.shieldBreak(x, y, z); burst(14, () => (R() < 0.5 ? [0.5, 0.35, 0.2] : [0.13, 0.48, 0.5]), 4, 2.5, 0.7, 14); break;
     case 'breath': Sound.fireball(x, y, z); burst(24, () => [0.7 + R() * 0.3, 0.2, 0.85], 4, 1.5, 0.8, -0.3); break;
   }
 }

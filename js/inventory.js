@@ -2,16 +2,17 @@
 // ===== Inventory model + crafting recipes =====
 
 function maxStack(id) { return ITEMS[id] ? ITEMS[id].stack : 64; }
-// full durability of a tool or armour piece (undefined: the item doesn't wear out)
+// full durability of a tool, an armour piece or a shield (undefined: the item doesn't wear out)
 function toolDur(id) {
   const d = ITEMS[id];
-  return d && d.tool ? d.tool.dur : d && d.armor ? d.armor.dur : undefined;
+  return d ? (d.tool || d.armor || d.shield || {}).dur : undefined;
 }
 
 class Inventory {
   constructor() {
     this.slots = new Array(36).fill(null); // 0..8 hotbar, 9..35 main
     this.armor = [null, null, null, null]; // helmet, chestplate, leggings, boots
+    this.offhand = null;                   // the shield on the left arm (the slot takes nothing else)
     this.selected = 0;
     this.onChange = null;
   }
@@ -36,6 +37,22 @@ class Inventory {
     if (this.armor.some(Boolean) || broke.length) this.changed();
     return broke;
   }
+
+  // what a hit takes off a shield, in either hand; true: it broke
+  damageShield(s, wear) {
+    if (s.dur === undefined) s.dur = toolDur(s.id);
+    const ub = enchLevel(s, 'unbreaking');
+    for (let i = 0; i < wear; i++) if (!ub || Math.random() < 1 / (ub + 1)) s.dur--;
+    if (s.dur <= 0) {
+      if (this.offhand === s) this.offhand = null;
+      else { const i = this.slots.indexOf(s); if (i >= 0) this.slots[i] = null; }
+    }
+    this.changed();
+    return s.dur <= 0;
+  }
+
+  // the shield the right mouse button would raise: the one in the main hand, or else the one on the left arm
+  get shield() { return isShield(this.held) ? this.held : this.offhand; }
 
   changed() { if (this.onChange) this.onChange(); }
 
@@ -118,14 +135,15 @@ class Inventory {
     return false;
   }
 
-  clear() { this.slots.fill(null); this.armor.fill(null); this.changed(); }
+  clear() { this.slots.fill(null); this.armor.fill(null); this.offhand = null; this.changed(); }
 
-  toJSON() { return { slots: this.slots, selected: this.selected, armor: this.armor }; }
+  toJSON() { return { slots: this.slots, selected: this.selected, armor: this.armor, offhand: this.offhand || undefined }; }
   fromJSON(o) {
     this.slots = new Array(36).fill(null);
     this.armor = [null, null, null, null];
     if (o && o.slots) o.slots.forEach((s, i) => { if (s && ITEMS[s.id] && i < 36) this.slots[i] = s; });
     if (o && o.armor) o.armor.forEach((s, i) => { if (s && ITEMS[s.id] && ITEMS[s.id].armor && ITEMS[s.id].armor.slot === i) this.armor[i] = s; });
+    this.offhand = o && isShield(o.offhand) ? o.offhand : null;
     this.selected = (o && o.selected) || 0;
   }
 }
@@ -229,6 +247,7 @@ function initRecipes() {
   // the pistol and its bullets
   shaped(I.PISTOL, 1, ['III', '.FD'], { I: I.IRON_INGOT, F: I.FLINT, D: I.DIAMOND });
   shapeless(I.BULLET, 4, [I.IRON_INGOT, I.GUNPOWDER]);
+  shaped(I.SHIELD, 1, ['PIP', 'PPP', '.P.'], { P: PLANKS_ANY, I: I.IRON_INGOT });
 }
 
 const keyIds = v => (Array.isArray(v) ? v : [v]);
