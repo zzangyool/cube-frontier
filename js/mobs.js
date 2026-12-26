@@ -1106,7 +1106,7 @@ class Mob {
       g.particles.emit(p.x + (Math.random() - 0.5) * this.bw, p.y + Math.random() * this.bh, p.z + (Math.random() - 0.5) * this.bw,
         c, c, c, (Math.random() - 0.5) * 1.5, Math.random() * 1.5, (Math.random() - 0.5) * 1.5, 0.6 + Math.random() * 0.5, -1.5, 0.16);
     }
-    if (this.baby) return;   // babies drop nothing
+    if (this.baby || g.bw) return;   // babies drop nothing (nor does anything in Bed Wars)
     // looting adds up to its level to every drop
     const L = this.killedByPlayer ? this.looting || 0 : 0;
     for (const [id, n] of this.def.drops(this, this.killedByPlayer)) g.spawnItem({ id, count: n + (L && id !== I.IRON_INGOT ? rnd(0, L) : 0) }, p.x, p.y + 0.4, p.z);
@@ -1422,6 +1422,8 @@ class Mob {
   thinkGolem(dt) {
     const g = this.game, mgr = this.mgr, def = this.def;
     let tg = this.target;
+    // (one that a Bed Wars team called goes for the other team, and for nobody else)
+    if (this.team !== undefined && g.bw) { tg = this.target = g.bw.enemyNear(this.team, this.pos, 14); this.scanT = 1; }
     if (tg && (!tg.targetable || tg.pos.distanceTo(this.pos) > 28)) tg = this.target = null;
     this.scanT = (this.scanT || 0) - dt;
     if (!tg && this.scanT <= 0) {
@@ -1443,7 +1445,7 @@ class Mob {
     if (this.attackCD <= 0 && hd < reach && dy > -2 && dy < def.h) {
       this.attackCD = 1.25; this.swingT = 0.5;
       // a heavy blow that throws the target into the air
-      const dmg = (7 + Math.random() * 14) * (tg.def ? 1 : [0.6, 0.6, 1, 1.5][mgr.difficulty]);
+      const dmg = g.bw ? 5 + Math.random() * 4 : (7 + Math.random() * 14) * (tg.def ? 1 : [0.6, 0.6, 1, 1.5][mgr.difficulty]);
       if (tg.def) { if (tg.hurt(dmg, this.pos, 2, false, this)) tg.vel.y = 9; }
       else if (tg.damage(dmg, def.cause, this.pos, 3) && tg === g.player) tg.vel.y = 9;
       Sound.mob('iron_golem', 'attack', this.pos.x, this.pos.y + 1.5, this.pos.z);
@@ -1485,6 +1487,7 @@ class Mob {
     // chase the current target while it stays attackable, otherwise the nearest attackable player (LAN friends included)
     if (this.target && !this.target.targetable) this.target = null;
     let pl = this.target || g.nearestPlayer(this.pos, true);
+    if (this.team !== undefined && g.bw) { this.target = null; pl = g.bw.enemyNear(this.team, this.pos, 24); }   // (a Bed Wars team's silverfish)
     // zombies also go after villagers
     if (def.zombieLike && !this.target) {
       const v = mgr.nearest(this.pos, m => m.def.villager && m.alive, 16);
@@ -2125,14 +2128,15 @@ class Arrow {
         if (g.net && g.net.isHost) {
           const shooter = this.owner || g.player, name = this.owner ? this.owner.name : g.net.name;
           for (const pl of g.allPlayers()) {
-            if (pl === shooter || !pl.targetable) continue;
+            if (pl === shooter || !pl.targetable || (g.bw && !g.bw.mayHit(name, g.bw.nameOf(pl)))) continue;
             if (Math.abs(nx - pl.pos.x) < 0.38 && Math.abs(nz - pl.pos.z) < 0.38 && ny > pl.pos.y - 0.05 && ny < pl.pos.y + 1.85) {
+              if (g.bw) g.bw.noteHit(g.bw.nameOf(pl), name);
               return this.hitPlayer(pl, dmg, `${name}의 화살에 맞았습니다`, 3.5 + this.punch * 4, { type: 'projectile', fire: this.flame ? 5 : 0 }, nx, ny, nz);
             }
           }
         }
         for (const m of this.mgr.mobs) {
-          if (!m.alive) continue;
+          if (!m.alive || (g.bw && m.team !== undefined && m.team === g.bw.teamOf(g.bw.nameOf(this.owner || g.player)))) continue;
           if (mobHit(m, nx, ny, nz, 0.12)) {
             if (m.def.enderman) { m.dodge(); continue; }   // X더맨 teleport out of an arrow's way
             if (m.hurt(dmg, { x: this.pos.x - this.vel.x, z: this.pos.z - this.vel.z }, 4 + this.punch * 4, this.owner || true) && this.flame) m.fire = Math.max(m.fire, 5);
@@ -2395,7 +2399,7 @@ class MobManager {
 
   // ---------- chunk hooks ----------
   onChunkGenerated(c) {
-    if (this.remote) return;
+    if (this.remote || this.game.world.template) return;
     const key = c.key;
     if (inNether(c.cx * CS)) { this.spawned.add(key); return; }   // no animals or villages in the Nether
     if (inEnd(c.cx * CS)) {
@@ -2650,10 +2654,12 @@ class MobManager {
     const diff = this.difficulty;
     if (diff === 0 && this.mobs.some(m => m.def.hostile && !m.def.boss)) this.removeHostiles();
 
-    this.spawnT -= dt;
-    if (this.spawnT <= 0) { this.spawnT = 0.3; if (diff > 0) this.spawnHostiles(); }
-    this.passiveT -= dt;
-    if (this.passiveT <= 0) { this.passiveT = 20; this.spawnPassive(); }
+    if (!w.template) {   // (nothing appears on its own on a made map)
+      this.spawnT -= dt;
+      if (this.spawnT <= 0) { this.spawnT = 0.3; if (diff > 0) this.spawnHostiles(); }
+      this.passiveT -= dt;
+      if (this.passiveT <= 0) { this.passiveT = 20; this.spawnPassive(); }
+    }
 
     const L = this.mobs;
     for (let i = L.length - 1; i >= 0; i--) {

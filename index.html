@@ -2,9 +2,17 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>큐브 프론티어 - Cube Frontier</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="icons/icon-192.png">
+  <!-- installable as an app (js/app.js, sw.js); an iPhone or iPad reads the apple- lines -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#17100b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="큐브 프론티어">
   <meta name="claude:search" content="A browser 3D voxel sandbox game with block building, mining, crafting and survival. Players explore an endless procedurally generated world of plains, forests, mountains, oceans, rivers, beaches and caves, with villages of villagers and iron golems, in survival, creative or spectator mode. Pixel-style textures and UI with a hotbar, health, armor, hunger and experience bars, armor, farming, chests, beds, flowing water and lava with buckets, fishing, enchanting, villager trading, tameable wolves, chickens, creepers, animal breeding, dungeons, spawn eggs, a day and night cycle, rain, snow and thunderstorms, a Nether dimension reached through obsidian portals, with lava seas, crimson and warped forests, soul sand valleys, ghasts, blazes, piglins, magma cubes and nether fortresses, and an End dimension: strongholds with portal rooms found by throwing eyes, endermen that teleport and carry blocks, a floating island of end stone with obsidian towers and healing crystals, a dragon boss fight, gateways to outer islands with chorus plants. Similar to block-building sandbox games.">
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -23,6 +31,11 @@
     <div id="attack-ind"><div></div></div>
     <div id="debug" class="hidden"></div>
     <div id="mode-badge"></div>
+    <!-- Bed Wars: blinded by a trap, the scoreboard, effects, big announcements -->
+    <div id="bw-blind"></div>
+    <div id="bw-side"><div id="bw-board"></div><div id="bw-fx"></div></div>
+    <div id="bw-title"><div id="bw-main"></div><div id="bw-sub"></div></div>
+    <div id="bw-result"></div>
     <div id="boss-bar" class="hidden"><div id="boss-name"></div><div class="boss-track"><div id="boss-fill"></div></div></div>
     <div id="toast"></div>
     <div id="chat-wrap"><div id="chat"></div><div id="chat-suggest" class="hidden"></div><input id="chat-input" class="hidden" type="text" maxlength="120" enterkeyhint="send" placeholder="메시지를 입력하고 Enter (/: 명령어, ESC: 취소)"></div>
@@ -83,10 +96,24 @@
         <button class="btn" data-action="new-world">새 월드 만들기</button>
         <button class="btn" data-action="load-world">월드 불러오기</button>
         <button class="btn" data-action="join-lan">멀티플레이 참가</button>
+        <button class="btn" data-action="templates">멀티플레이 템플릿</button>
         <button class="btn" data-action="controls">조작 방법</button>
         <button class="btn" data-action="settings-title">설정</button>
+        <div class="btn-pair touch-only">
+          <button class="btn" data-action="install">앱 설치</button>
+          <button class="btn" data-action="fullscreen">전체화면</button>
+        </div>
       </div>
       <div class="footer-note">HTML5 · Three.js 복셀 샌드박스</div>
+    </div>
+  </div>
+
+  <!-- ===== Install as an app: how to, where the browser has no prompt of its own (app.js) ===== -->
+  <div id="screen-install" class="screen bg-dirt hidden">
+    <div class="panel-dark wide">
+      <h2>앱 설치</h2>
+      <div id="install-text"></div>
+      <div class="row-btns"><button class="btn" data-action="back-title">뒤로</button></div>
     </div>
   </div>
 
@@ -141,6 +168,43 @@
         <button class="btn" id="join-go" data-action="join-go">참가하기</button>
         <button class="btn" data-action="join-refresh">새로고침</button>
         <button class="btn" data-action="back-title">뒤로</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Ready-made multiplayer games ===== -->
+  <div id="screen-templates" class="screen bg-dirt hidden">
+    <div class="panel-dark wide">
+      <h2>멀티플레이 템플릿</h2>
+      <label class="field">내 이름 (다른 플레이어에게 보이는 이름)<input id="tpl-name" type="text" maxlength="16"></label>
+      <div class="tpl-card">
+        <img id="tpl-icon" alt="">
+        <div class="tpl-info">
+          <div class="mode-title">배드워즈</div>
+          <div class="mode-desc">빨강 팀과 파랑 팀, 최대 8명(4대4). 침대를 지키면서 상대 팀의 침대를 부수고, 마지막까지 살아남으세요. 침대가 있는 동안은 죽어도 다시 부활합니다. 2명 이상 모이면 방장이 시작할 수 있습니다.</div>
+        </div>
+        <button class="btn small" data-action="tpl-bedwars">방 만들기</button>
+      </div>
+      <div class="lan-meta">친구가 만든 방에는 타이틀의 <b>멀티플레이 참가</b>로 들어갑니다.</div>
+      <div id="tpl-msg" class="lan-msg"></div>
+      <div class="row-btns">
+        <button class="btn" data-action="join-lan">친구 방에 참가</button>
+        <button class="btn" data-action="back-title">뒤로</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Bed Wars waiting room ===== -->
+  <div id="screen-bw" class="screen overlay hidden">
+    <div class="panel-dark wide">
+      <h2 id="bw-lobby-title">배드워즈 대기실</h2>
+      <div id="bw-room" class="lan-box"></div>
+      <div id="bw-teams"></div>
+      <div id="bw-lobby-msg" class="lan-msg"></div>
+      <div class="row-btns">
+        <button class="btn" id="bw-start" data-action="bw-start">게임 시작</button>
+        <button class="btn" id="bw-look" data-action="bw-look">둘러보기</button>
+        <button class="btn danger" data-action="quit">나가기</button>
       </div>
     </div>
   </div>
@@ -202,6 +266,7 @@
         <tr><td>우클릭 (X더 진주 / X더의 눈 / X드 수정)</td><td>던져서 순간이동 / 던져서 유적 찾기·포탈 틀에 넣기 / 흑요석·기반암 위에 놓기</td></tr>
         <tr><td>T / Enter</td><td>채팅</td></tr>
         <tr><td>/</td><td>명령어 입력 (사용 가능한 명령어가 표시되고 Tab으로 자동완성)</td></tr>
+        <tr><td>B</td><td>(배드워즈) 대기실 · 팀 보기</td></tr>
         <tr><td>F3</td><td>디버그 정보</td></tr>
         <tr><td>ESC</td><td>일시정지 메뉴</td></tr>
       </table>
@@ -242,9 +307,11 @@
       <h2>게임 메뉴</h2>
       <button class="btn" data-action="resume">게임으로 돌아가기</button>
       <button class="btn" data-action="settings">설정</button>
+      <button class="btn hidden" id="btn-bw" data-action="bw-lobby">배드워즈 대기실</button>
       <button class="btn" id="btn-lan" data-action="open-lan">멀티플레이 열기</button>
       <button class="btn" data-action="save">저장하기</button>
       <button class="btn" data-action="quit">저장하고 타이틀로</button>
+      <button class="btn touch-only" data-action="fullscreen">전체화면</button>
       <div id="pause-info"></div>
       <div id="pause-lan"></div>
     </div>
@@ -348,6 +415,9 @@
   <script src="js/weather.js"></script>
   <script src="js/hand.js"></script>
   <script src="js/save.js"></script>
+  <script src="js/bedwars.js"></script>
+  <script src="js/bedwarsui.js"></script>
+  <script src="js/app.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/touch.js"></script>
   <script src="js/game.js"></script>

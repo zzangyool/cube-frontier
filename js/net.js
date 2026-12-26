@@ -9,7 +9,7 @@
 //  - room code (any web page, even a static one): browsers talk directly over WebRTC. The free PeerJS
 //    cloud server only introduces them; the host's game does the relay's routing itself.
 
-const NET_VERSION = 11;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves; 8: minecarts, boats; 9: mega TNT; 10: the pistol; 11: the shield
+const NET_VERSION = 12;   // 3: PvP; 4: chests, beds, experience, enchanting, trading, fishing, new mobs, flowing fluids; 5: the Nether; 6: the End; 7: deserts, mines, caves; 8: minecarts, boats; 9: mega TNT; 10: the pistol; 11: the shield; 12: templates (Bed Wars)
 const NET_MODES = { s: 'survival', c: 'creative', x: 'spectator' };
 const netMode = m => (m === 'creative' ? 'c' : m === 'spectator' ? 'x' : 's');
 const SNAP_HZ = 15, STATE_HZ = 20;
@@ -99,13 +99,12 @@ class PlayerAvatar {
     this.offMesh = null;   // the shield on their left arm
     this.blocking = false; this.guard = 0; this.shieldKick = 0;   // their shield held up (guard: 0 carried .. 1 up), a hit landing on it
     // name tag
-    const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+    const cv = this.tagCanvas = document.createElement('canvas'), ctx = cv.getContext('2d');
     ctx.font = 'bold 40px sans-serif';
     const tw = Math.ceil(ctx.measureText(name).width) + 24;
     cv.width = tw; cv.height = 56;
-    ctx.font = 'bold 40px sans-serif';
-    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, tw, 56);
-    ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(name, 12, 30);
+    this.team = -1;   // in Bed Wars: 0 or 1 (setTeam)
+    this.drawTag('#fff');
     this.tagTex = new THREE.CanvasTexture(cv);
     this.tagMat = new THREE.SpriteMaterial({ map: this.tagTex, depthTest: false, transparent: true });
     this.tag = new THREE.Sprite(this.tagMat);
@@ -126,6 +125,25 @@ class PlayerAvatar {
     this.hookPos = null; this.hookMesh = null; this.hookLine = null;   // their fishing bobber
   }
 
+  drawTag(color) {
+    const cv = this.tagCanvas, ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, cv.width, 56);
+    ctx.font = 'bold 40px sans-serif';
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, cv.width, 56);
+    ctx.fillStyle = color; ctx.textBaseline = 'middle'; ctx.fillText(this.name, 12, 30);
+  }
+
+  // Bed Wars: the name and the leather armour in the team's colour
+  setTeam(tm) {
+    if (tm === this.team) return;
+    this.team = tm;
+    this.drawTag(BW_TEAMS[tm] ? BW_TEAMS[tm].css : '#fff');
+    this.tagTex.needsUpdate = true;
+    const ids = this.armorKey ? this.armorKey.split(',').map(Number) : null;
+    this.armorKey = '';
+    if (ids) this.setArmor(ids);
+  }
+
   // a copy of this player's fishing bobber, with the line from their hand
   setHook(h) {
     if (!h) {
@@ -143,7 +161,7 @@ class PlayerAvatar {
   // does their shield stop something from (at.x, at.z)?
   shields(at) { return this.blocking && inFront(this.pos, this.tYaw, at); }
 
-  // o: {x,y,z,yaw,pitch,held,swing,hurt,dead,spec,crea,armor,reload,block,off}
+  // o: {x,y,z,yaw,pitch,held,swing,hurt,dead,spec,crea,armor,reload,block,off,invis}
   setState(o) {
     this.target.set(o.x, o.y, o.z);
     if (!this.placed) { this.pos.copy(this.target); this.yaw = o.yaw; this.placed = true; }
@@ -153,6 +171,7 @@ class PlayerAvatar {
     this.dead = !!o.dead;
     this.spectator = !!o.spec;   // spectators are invisible to everyone else
     this.creative = !!o.crea;
+    this.invis = !!o.invis;      // (an invisibility potion: they can still be hit)
     this.sleeping = !!o.sleep;
     this.riding = !!o.ride;
     if (!o.reload) this.reloadT = -1; else if (!this.reloading) this.reloadT = 0;
@@ -175,7 +194,7 @@ class PlayerAvatar {
     ids.forEach((id, slot) => {
       const a = id && ITEMS[id] && ITEMS[id].armor;
       if (!a) return;
-      const c = ARMOR_MATS[a.mat].color, hex = (c[0] << 16) | (c[1] << 8) | c[2];
+      const c = ARMOR_MATS[a.mat].color, hex = a.mat === 0 && BW_TEAMS[this.team] ? BW_TEAMS[this.team].hex : (c[0] << 16) | (c[1] << 8) | c[2];
       if (slot === 0) add(this.head, avatarBox(9.2, 4.2, 9.2, hex, 0, 7, 0));
       else if (slot === 1) {
         add(this.body, avatarBox(8.8, 12.4, 4.8, hex, 0, 18, 0));
@@ -267,7 +286,7 @@ class PlayerAvatar {
     }
     this.body.visible = this.deadT < 1;
     this.tag.visible = !this.dead;
-    this.root.visible = !this.spectator;
+    this.root.visible = !this.spectator && !this.invis;
     if (this.hurtT > 0) this.hurtT -= dt;
     if (this.hitCool > 0) this.hitCool -= dt;
     const br = lightBrightness(this.game.world, this.pos.x, this.pos.y + 1.2, this.pos.z, this.game.sky.daylight);
@@ -389,7 +408,7 @@ class RemotePlayer {
     this.ready = true;
     // riding: where their vehicle is now
     if (Array.isArray(m.vh) && this.game.vehicles) this.game.vehicles.riderState(this, m.vh.map(Number));
-    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', crea: this.mode === 'creative', armor: this.armor, sleep: sleeping, hook: this.hook, ride: !!this.riding, reload: this.flags & 16, block: this.flags & 32, off: this.flags & 64 });
+    this.avatar.setState({ x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw, pitch: this.pitch, held: this.held, swing: this.flags & 1, hurt: this.flags & 2, dead: this.dead, spec: this.mode === 'spectator', invis: this.flags & 128, crea: this.mode === 'creative', armor: this.armor, sleep: sleeping, hook: this.hook, ride: !!this.riding, reload: this.flags & 16, block: this.flags & 32, off: this.flags & 64 });
   }
 
   // is their raised shield between them and something at (at.x, at.z)?
@@ -871,13 +890,14 @@ class NetHost extends NetConn {
     if (m.v !== NET_VERSION) { reject('게임 버전이 다릅니다. 방장과 같은 게임 파일을 사용하세요.'); return; }
     if (name === this.name || [...this.remotes.values()].some(r => r.name === name)) { reject(`"${name}" 이름을 쓰는 플레이어가 이미 있습니다. 다른 이름을 입력하세요.`); return; }
     const rp = new RemotePlayer(this, id, name, this.mode);
-    const sp = g.player.spawn, saved = (g.worldData.lanPlayers || {})[name] || null;
+    const sp = g.player.spawn, saved = g.bw ? null : (g.worldData.lanPlayers || {})[name] || null;
     rp.pos.set(saved && saved.player ? saved.player.x : sp.x, saved && saved.player ? saved.player.y : sp.y, saved && saved.player ? saved.player.z : sp.z);
     this.remotes.set(id, rp);
     const wd = g.worldData;
     this.send({
       t: 'welcome', to: id, id, v: NET_VERSION, world: wd.name, seed: wd.seed, seedText: wd.seedText, gen: wd.gen || 1, mode: rp.mode,
       diff: g.difficulty, time: g.time, mods: g.world.serializeMods(), saved, spawn: { x: Math.floor(sp.x), z: Math.floor(sp.z) }, host: this.name,
+      template: wd.template, bw: g.bw ? g.bw.state() : undefined,
     });
     this.system(`${name}님이 게임에 참가했습니다`);
     this.sendInfo();
@@ -921,9 +941,10 @@ class NetHost extends NetConn {
 
   // the host hit a friend (melee)
   hitPlayer(t, dmg, kb, fire) {
-    const rp = t.rp, a = rp.avatar;
-    if (!rp.targetable || a.hitCool > 0) return false;
+    const rp = t.rp, a = rp.avatar, bw = this.game.bw;
+    if (!rp.targetable || a.hitCool > 0 || (bw && !bw.mayHit(this.name, rp.name))) return false;
     a.hitCool = PVP_COOL;
+    if (bw) bw.noteHit(rp.name, this.name);
     return rp.damage(dmg, `${this.name}에게 살해당했습니다`, this.game.player.pos, kb, { fire, axe: holdsAxe(this.game.inventory.held) });
   }
 
@@ -936,6 +957,10 @@ class NetHost extends NetConn {
     const target = m.id === 0 ? g.player : this.remotes.get(m.id);
     if (!target || target === rp || !target.targetable) return;
     if (target.pos.distanceTo(rp.pos) > PVP_REACH) return;
+    if (g.bw) {
+      if (!g.bw.mayHit(rp.name, g.bw.nameOf(target))) return;
+      g.bw.noteHit(g.bw.nameOf(target), rp.name);
+    }
     if (target !== g.player) {
       if (target.avatar.hitCool > 0) return;
       target.avatar.hitCool = PVP_COOL;
@@ -992,10 +1017,19 @@ class NetHost extends NetConn {
     switch (m.t) {
       case 's': rp.applyState(m); break;
       case 'save':
+        if (g.bw) break;
         if (!g.worldData.lanPlayers) g.worldData.lanPlayers = {};
         g.worldData.lanPlayers[rp.name] = { player: m.player, inventory: m.inventory };
         break;
       case 'blocks':
+        // Bed Wars: only what the rules let this player change
+        if (g.bw) {
+          const ok = g.bw.checkBlocks(rp, m.b);
+          g.bw.actor = rp.name;
+          try { this.applyBlocks(ok); } finally { g.bw.actor = null; }
+          if (ok.length) this.broadcast({ t: 'blocks', b: ok }, rp.id);
+          break;
+        }
         this.applyBlocks(m.b, (x, y, z, old, id) => {
           const cont = b => b === B.FURNACE || b === B.FURNACE_LIT ? 'furnace' : b > 0 && BLOCKS[b].container ? 'chest' : null;
           if (cont(old) && cont(old) !== cont(id)) g.removeContainer(x, y, z, old);
@@ -1011,7 +1045,7 @@ class NetHost extends NetConn {
         break;
       case 'attack': {
         const mob = this.findMob(m.id);
-        if (!mob || !rp.alivePlayer) break;
+        if (!mob || !rp.alivePlayer || (g.bw && mob.team === g.bw.teamOf(rp.name))) break;
         if (m.loot) mob.looting = Math.min(3, m.loot | 0);
         if (mob.hurt(Math.min(+m.dmg || 0, 40), { x: m.x, z: m.z }, Math.min(+m.kb || 0, 24), rp) && m.fire) mob.fire = Math.max(mob.fire, Math.min(8, +m.fire));
         break;
@@ -1058,6 +1092,7 @@ class NetHost extends NetConn {
         if ((below === B.OBSIDIAN || below === B.BEDROCK) && !g.mobs.nearest(new THREE.Vector3(x, y, z), mb => mb.def.crystal, 1.6)) g.mobs.placeCrystal(x, y, z);
         break;
       }
+      case 'bw': if (g.bw) g.bw.request(rp.name, m, rp); break;
       case 'mobuse': this.mobUse(rp, m); break;
       // a friend stepped through a nether portal: find (or build) its other end and send them there
       case 'portal': {
@@ -1133,18 +1168,18 @@ class NetHost extends NetConn {
   sendSnapshots() {
     const g = this.game, p = g.player;
     // flags: 1 swing, 2 hurt, 4 dead, 8 spectator (invisible), 16 creative (can't be hurt), 32 asleep, 64 riding, 128 reloading,
-    // 256 shield held up, 512 a shield on the left arm;
+    // 256 shield held up, 512 a shield on the left arm, 1024 invisible (Bed Wars);
     // then worn armour and the fishing bobber
     const hk = g.hook ? [r2(g.hook.pos.x), r2(g.hook.pos.y), r2(g.hook.pos.z)] : 0;
     const players = [[0, this.name, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(p.yaw), r2(p.pitch),
       g.inventory.held ? g.inventory.held.id : 0, (g.hand.swinging ? 1 : 0) | (p.hurtTime > 0 ? 2 : 0) | (g.state === 'dead' ? 4 : 0) | (g.mode === 'spectator' ? 8 : 0) | (g.mode === 'creative' ? 16 : 0) | (p.sleep ? 32 : 0) | (g.riding ? 64 : 0) | (g.reloadGun ? 128 : 0) |
-        (g.blocking ? 256 : 0) | (g.inventory.offhand ? 512 : 0),
+        (g.blocking ? 256 : 0) | (g.inventory.offhand ? 512 : 0) | (g.bw && g.bw.fx.invis ? 1024 : 0),
       g.inventory.armorIds(), hk]];
     for (const rp of this.remotes.values()) {
       if (!rp.ready) continue;
       players.push([rp.id, rp.name, r2(rp.pos.x), r2(rp.pos.y), r2(rp.pos.z), r2(rp.yaw), r2(rp.pitch), rp.held,
         (rp.flags & 3) | (rp.dead ? 4 : 0) | (rp.mode === 'spectator' ? 8 : 0) | (rp.mode === 'creative' ? 16 : 0) | (rp.sleeping ? 32 : 0) | (rp.riding ? 64 : 0) | (rp.flags & 16 ? 128 : 0) |
-        (rp.flags & 32 ? 256 : 0) | (rp.flags & 64 ? 512 : 0), rp.armor, rp.hook || 0]);
+        (rp.flags & 32 ? 256 : 0) | (rp.flags & 64 ? 512 : 0) | (rp.flags & 128 ? 1024 : 0), rp.armor, rp.hook || 0]);
     }
     const mobs = [], items = [], tnts = [], arrows = [], orbs = [];
     for (const m of g.mobs.mobs) {
@@ -1284,6 +1319,7 @@ class NetClient extends NetConn {
         g.ui.refreshTrade();
         break;
       }
+      case 'bw': if (g.bw) g.bw.onHost(m); break;
       case 'blast': applyBlast(g, m.n, m.v, m.cause, m.from); break;
       // the host saw a hit stopped by this player's shield
       case 'shield': g.wearShield(+m.n || 0, !!m.axe); break;
@@ -1335,7 +1371,7 @@ class NetClient extends NetConn {
   // this player hit another one: the host checks it and hurts them in their own game
   hitPlayer(t, dmg, kb, fire) {
     const a = t.avatar;
-    if (!a.vulnerable || a.hitCool > 0) return false;
+    if (!a.vulnerable || a.hitCool > 0 || (this.game.bw && !this.game.bw.mayHit(this.name, a.name))) return false;
     const stopped = a.shields(this.game.player.pos);   // (as it looks from here; the host decides)
     a.hitCool = PVP_COOL;
     if (!stopped) a.hurtT = 0.3;
@@ -1358,7 +1394,7 @@ class NetClient extends NetConn {
 
   sendSave() {
     const g = this.game;
-    if (!g.player || !g.inventory || g.state === 'loading') return;
+    if (!g.player || !g.inventory || g.state === 'loading' || g.bw) return;
     this.send({ t: 'save', player: g.player.toJSON(), inventory: g.inventory.toJSON() });
   }
 
@@ -1388,7 +1424,7 @@ class NetClient extends NetConn {
         t: 's', p: [r2(pl.pos.x), r2(pl.pos.y), r2(pl.pos.z)], v: [r2(pl.vel.x), r2(pl.vel.y), r2(pl.vel.z)], r: [r2(pl.yaw), r2(pl.pitch)],
         h: r2(pl.health), d: dead ? 1 : 0, i: g.inventory.held ? g.inventory.held.id : 0,
         f: (g.hand.swinging ? 1 : 0) | (pl.hurtTime > 0 ? 2 : 0) | (pl.flying ? 4 : 0) | (pl.sleep ? 8 : 0) | (g.reloadGun ? 16 : 0) |
-          (g.blocking ? 32 : 0) | (g.inventory.offhand ? 64 : 0), room: this.room(),
+          (g.blocking ? 32 : 0) | (g.inventory.offhand ? 64 : 0) | (g.bw && g.bw.fx.invis ? 128 : 0), room: this.room(),
         md: netMode(g.mode), ar: g.inventory.armorIds(),
         hk: g.hook ? [r2(g.hook.pos.x), r2(g.hook.pos.y), r2(g.hook.pos.z)] : undefined,
         vh: g.riding ? vehicleState(g.riding) : undefined,
@@ -1428,7 +1464,7 @@ class NetClient extends NetConn {
       }
       for (const [k, o] of map) if (!seen.has(k)) { o.dispose(); map.delete(k); }
     };
-    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, crea: r[8] & 16, sleep: r[8] & 32, ride: r[8] & 64, reload: r[8] & 128, block: r[8] & 256, off: r[8] & 512, armor: r[9], hook: r[10] || null }));
+    sync(this.avatars, m.p, r => new PlayerAvatar(g, r[1]), (a, r) => a.setState({ x: r[2], y: r[3], z: r[4], yaw: r[5], pitch: r[6], held: r[7], swing: r[8] & 1, hurt: r[8] & 2, dead: r[8] & 4, spec: r[8] & 8, invis: r[8] & 1024, crea: r[8] & 16, sleep: r[8] & 32, ride: r[8] & 64, reload: r[8] & 128, block: r[8] & 256, off: r[8] & 512, armor: r[9], hook: r[10] || null }));
     if (g.vehicles) g.vehicles.applySnapshot(m.v || []);
     sync(this.orbs, m.o || [], r => new OrbProxy(g, r[1], r[2], r[3], r[4]), (o, r) => o.target.set(r[1], r[2], r[3]));
     g.mobs.applySnapshot(m.m);

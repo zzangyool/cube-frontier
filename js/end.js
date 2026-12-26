@@ -830,7 +830,7 @@ class BreathCloud {
     breathParticles(g, p, r, dt);
     const now = this.age, inside = (x, y, z) => Math.hypot(x - p.x, z - p.z) < r && y > p.y - 1 && y < p.y + 2;
     for (const pl of g.allPlayers()) {
-      if (!pl.targetable || !inside(pl.pos.x, pl.pos.y, pl.pos.z)) continue;
+      if (!pl.targetable || !inside(pl.pos.x, pl.pos.y, pl.pos.z) || dragonSpares(g, this.owner, pl)) continue;
       if ((this.hitT.get(pl) || -1) > now) continue;
       this.hitT.set(pl, now + 1);
       pl.damage(4, '드래곤의 숨결에 휩싸였습니다', null, 0, { raw: true, type: 'magic', by: this.owner && this.owner.alive ? this.owner : null });

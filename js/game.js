@@ -162,6 +162,7 @@ class Game {
     this.lastSpace = 0;
     this.currentFov = this.settings.fov;
     this.locked = false;
+    this.bw = null;    // the Bed Wars match, in that template's world
     this.net = null;   // NetHost while this world is open to LAN, NetClient while playing in a friend's world
 
     this.ui = new UI(this);
@@ -184,6 +185,7 @@ class Game {
 
   // a LAN friend plays at the host's difficulty
   get difficulty() {
+    if (this.bw) return 2;   // Bed Wars is always played at normal
     if (this.net && this.net.isClient) return this.net.difficulty;
     return this.settings.difficulty === undefined ? 2 : this.settings.difficulty;
   }
@@ -218,6 +220,14 @@ class Game {
     this.startWorld(data);
   }
 
+  // a ready-made multiplayer game ('bedwars'): its own map, nothing of it is saved
+  startTemplate(kind) {
+    this.startWorld({
+      version: 1, gen: GEN_VERSION, id: 'template-' + kind, name: '배드워즈', seed: 20131, seedText: kind, mode: 'survival', created: Date.now(), time: 0.22,
+      template: kind, spawnAt: { x: 0, z: 0 },
+    });
+  }
+
   loadWorld(id) {
     const data = SaveManager.load(id);
     if (!data) { this.ui.toast('월드를 불러올 수 없습니다'); return; }
@@ -231,6 +241,7 @@ class Game {
     this.mode = data.mode;
     // (worlds saved before deserts, mines and the new caves keep the land they were made with: gen 1)
     this.world = new World(data.seed, World.deserializeMods(data.mods), data.gen);
+    if (data.template === 'bedwars') this.world.template = BedWarsMap.get();
     this.mobs = new MobManager(this);
     this.mobs.deserialize(data.mobs);
     this.vehicles = new VehicleManager(this);
@@ -245,6 +256,7 @@ class Game {
     this.portalPending = false; this.travelWait = 0; this.travelTo = null;
     this.world.onChange = (x, y, z, id) => {
       this.fluids.onChange(x, y, z);
+      if (this.bw) { this.bw.onBlock(x, y, z, id); return; }
       if (!this.net || this.net.isHost) this.portals.onChange(x, y, z, id);
     };
     this.player = new Player(this);
@@ -265,6 +277,7 @@ class Game {
       [B.GRASS, B.DIRT, B.STONE, B.COBBLE, B.PLANKS, B.LOG, B.GLASS, B.BRICKS, B.TORCH]
         .forEach((id, i) => { this.inventory.slots[i] = { id, count: 64 }; });
     }
+    if (data.template === 'bedwars') { this.bw = new BedWars(this); this.inventory.lasting = true; }
     this.lastPcx = null;
     this.genListDirty = true;
     this.state = 'loading';
@@ -280,6 +293,7 @@ class Game {
     this.world.chunks.clear();
     for (const e of this.entities) e.dispose();
     this.entities = [];
+    if (this.bw) { this.bw.dispose(); this.bw = null; }
     if (this.mobs) { this.mobs.dispose(); this.mobs = null; }
     if (this.vehicles) { this.vehicles.dispose(); this.vehicles = null; }
     this.riding = null;
@@ -322,6 +336,7 @@ class Game {
 
   saveWorld(showMsg) {
     if (!this.world || this.state === 'loading') return false;
+    if (this.bw) return true;   // a Bed Wars match isn't kept
     // in a friend's world the host keeps the save; send it our player and inventory
     if (this.net && this.net.isClient) { this.net.sendSave(); return true; }
     const res = SaveManager.save(this.buildSaveData());
@@ -372,8 +387,9 @@ class Game {
     const saved = w.saved || {};
     this.startWorld({
       remote: true, name: w.world, seed: w.seed, seedText: w.seedText, gen: w.gen || 1, mode: w.mode, time: w.time, mods: w.mods,
-      player: saved.player, inventory: saved.inventory, spawnAt: w.spawn,
+      player: saved.player, inventory: saved.inventory, spawnAt: w.spawn, template: w.template,
     });
+    if (this.bw) this.bw.applyState(w.bw);
   }
 
   // connection to the LAN server or the host was lost
@@ -413,7 +429,8 @@ class Game {
     this.ui.showChatInput(false);
     this.state = 'playing';
     text = (text || '').trim();
-    if (text.startsWith('/')) this.runCommand(text);
+    if (text.startsWith('/') && this.bw) this.ui.chatLine('배드워즈에서는 명령어를 쓸 수 없습니다', 'sys');
+    else if (text.startsWith('/')) this.runCommand(text);
     else if (text) {
       if (this.net) this.net.chat(text);
       else this.ui.chatLine(`<${this.settings.playerName || '나'}> ${text}`);
@@ -438,7 +455,7 @@ class Game {
     if (!quiet) this.ui.toast(`게임 모드: ${MODE_NAMES[mode]}`);
   }
 
-  cycleMode() { this.setMode(MODE_ORDER[(MODE_ORDER.indexOf(this.mode) + 1) % MODE_ORDER.length]); }
+  cycleMode() { if (!this.bw) this.setMode(MODE_ORDER[(MODE_ORDER.indexOf(this.mode) + 1) % MODE_ORDER.length]); }
 
   // ---------- chat commands ----------
   // three coordinates as typed (~ = where the player is, ~5 = five further; x as the debug screen shows it) -> world coordinates
@@ -622,6 +639,7 @@ class Game {
     const pcx = Math.floor(center.x / CS), pcz = Math.floor(center.z / CS);
     // a LAN host also keeps the land around each friend loaded (generated and lit, not drawn)
     const extra = this.net && this.net.isHost ? this.net.remoteCenters() : [];
+    if (this.bw && this.bw.host) extra.push([-4, 0], [0, 0], [3, 0], [0, -3], [0, 2]);   // the whole arena: its forges never stop
     const extraKey = extra.join(';');
     const SR = REMOTE_CHUNK_R;
     const nearExtra = (c, r) => extra.some(e => (c.cx - e[0]) * (c.cx - e[0]) + (c.cz - e[1]) * (c.cz - e[1]) <= r * r);
@@ -717,12 +735,13 @@ class Game {
       this.player.spawn.copy(this.player.pos);
       this.needSpawn = false;
     }
+    if (this.bw) this.bw.loaded();
     this.state = 'playing';
     this.ui.show(null);
     this.ui.showHUD();
     this.ui.updateHotbar();
     this.hand.setItem(this.inventory.held ? this.inventory.held.id : 0);
-    this.requestLock();
+    if (this.bw) this.ui.bw.entered(); else this.requestLock();
     if (this.settings.musicOn) Sound.startMusic();
     this.saveWorld(false);
   }
@@ -801,6 +820,7 @@ class Game {
 
   onDeath(cause) {
     if (this.state === 'dead') return;
+    if (this.bw) { this.bw.died(cause); return; }
     if (this.state === 'inventory') this.ui.closeInventory();
     if (this.state === 'chat') this.ui.showChatInput(false);
     if (this.net) this.net.onLocalDeath(cause);
@@ -980,7 +1000,7 @@ class Game {
   // spawn orbs worth n experience (a LAN friend asks the host to)
   spawnOrbs(x, y, z, n) {
     n = Math.floor(n);
-    if (n <= 0) return;
+    if (n <= 0 || this.bw) return;
     if (this.net && this.net.isClient) { this.net.send({ t: 'orbs', x: r2(x), y: r2(y), z: r2(z), n: Math.min(n, 2000) }); return; }
     for (const v of splitXP(n)) this.entities.push(new XPOrb(this, x, y, z, v));
   }
@@ -1090,6 +1110,14 @@ class Game {
       this.selectSlot((this.inventory.selected + d + 9) % 9);
     }, { passive: true });
     window.addEventListener('contextmenu', e => e.preventDefault());
+    // a phone's app that isn't in front can be closed at any moment without a word: save, and wait in the pause menu
+    // (with a mouse, losing pointer lock does that)
+    document.addEventListener('visibilitychange', () => {
+      if (!this.touch.on) return;
+      Sound.hush(document.hidden);
+      if (!document.hidden) return;
+      if (this.state === 'playing') this.pause(); else if (this.world) this.saveWorld(false);
+    });
     window.addEventListener('beforeunload', e => {
       if (!this.world || this.state === 'loading' || this.state === 'title') return;
       this.saveWorld(false);
@@ -1123,6 +1151,7 @@ class Game {
       else if (code === 'KeyE') { if (!spec) this.openInventory(null); }
       else if (code === 'KeyQ') { if (!spec) this.dropHeld(e.ctrlKey); }
       else if (code === 'KeyG') this.cycleMode();
+      else if (code === 'KeyB' && this.bw) this.ui.bw.openLobby();
       else if (code === 'F3') this.ui.toggleDebug();
       else if (code === 'KeyT' || code === 'Enter') { e.preventDefault(); this.openChat(); }
       else if (code === 'Slash' || code === 'NumpadDivide') { e.preventDefault(); this.openChat('/'); }
@@ -1218,6 +1247,7 @@ class Game {
   dropHeld(all) {
     const s = this.inventory.held;
     if (!s) return;
+    if (this.bw && this.bw.bound(s.id)) { this.ui.toast('버릴 수 없는 아이템입니다'); return; }
     const n = all ? s.count : 1;
     const stack = Object.assign({}, s, { count: n });
     this.inventory.consumeHeld(n);
@@ -1265,6 +1295,7 @@ class Game {
     if (def.web && tool && (tool.type === 'sword' || tool.type === 'shears')) speed = 15;   // a blade cuts a cobweb
     let t = def.hardness * (this.canHarvest(def, tool) ? 1.5 : 5) / speed;
     if (this.player.headInWater) t *= 3;
+    if (this.bw) t /= this.bw.digFactor;
     return Math.max(0.05, t);
   }
 
@@ -1358,13 +1389,14 @@ class Game {
     } else if (above > 0 && BLOCKS[above].falls) {
       this.fallBlock(x, y + 1, z, survival, depth + 1);
     }
-    // torches on the sides of the removed block fall off
+    // torches (and ladders) on the sides of the removed block fall off
     for (let f = 0; f < 4; f++) {
       const tx = x - FACE_DIRS[f][0], tz = z - FACE_DIRS[f][1];
-      if (w.getBlock(tx, y, tz) !== B.WALL_TORCH + f) continue;
+      const b = w.getBlock(tx, y, tz), id = b === B.WALL_TORCH + f ? B.TORCH : b === B.LADDER + f ? B.LADDER : 0;
+      if (!id) continue;
       w.setBlock(tx, y, tz, B.AIR);
-      if (survival) this.spawnItem({ id: B.TORCH, count: 1 }, tx + 0.5, y + 0.4, tz + 0.5);
-      this.particles.burst(B.TORCH, tx, y, tz, 5, 1);
+      if (survival) this.spawnItem({ id, count: 1 }, tx + 0.5, y + 0.4, tz + 0.5);
+      this.particles.burst(id, tx, y, tz, 5, 1);
     }
   }
 
@@ -1460,7 +1492,7 @@ class Game {
   // a block that does something when right-clicked (whatever is held)
   isInteractive(id) {
     const d = BLOCKS[id];
-    return id === B.CRAFTING_TABLE || id === B.FURNACE || id === B.FURNACE_LIT || id === B.ENCHANT_TABLE || B_DOOR[id] || !!d.bed || d.container === 'chest' || id === B.DRAGON_EGG ||
+    return id === B.CRAFTING_TABLE || id === B.FURNACE || id === B.FURNACE_LIT || id === B.ENCHANT_TABLE || B_DOOR[id] || (!!d.bed && !this.bw) || d.container === 'chest' || id === B.DRAGON_EGG ||
       !!(d.rail && d.rail.powered);
   }
 
@@ -1476,7 +1508,7 @@ class Game {
     if (hit.id === B.FURNACE || hit.id === B.FURNACE_LIT) { this.openInventory('furnace', hit); return true; }
     if (BLOCKS[hit.id].container === 'chest') { this.openInventory('chest', hit); return true; }
     if (hit.id === B.ENCHANT_TABLE) { this.openInventory('enchant', hit); return true; }
-    if (BLOCKS[hit.id].bed) return this.useBed(hit);
+    if (BLOCKS[hit.id].bed && !this.bw) return this.useBed(hit);
     if (hit.id === B.DRAGON_EGG) { this.teleportEgg(hit); return true; }
     if (B_DOOR[hit.id]) {
       const open = !BLOCKS[hit.id].door.open;
@@ -1532,6 +1564,12 @@ class Game {
       if (!B_OPAQUE[hit.id]) return false;
       id = B.WALL_TORCH + f;
     }
+    // a ladder hangs on the side of a block
+    if (id === B.LADDER) {
+      if (hit.ny !== 0 || BLOCKS[hit.id].replaceable || !B_OPAQUE[hit.id]) return false;
+      id += FACE_DIRS.findIndex(d => d[0] === -hit.nx && d[1] === -hit.nz);
+    }
+    if (this.bw && !this.bw.mayPlace(px, py, pz)) return false;
     const nd = BLOCKS[id];
     if (nd.solid && (p.intersectsBlock(px, py, pz) || this.mobs.intersectsBlock(px, py, pz) || (this.net && this.net.playerAt(px, py, pz)))) return false;
     if (nd.needsSupport && id !== B.SUGAR_CANE && id !== B.CACTUS) {
@@ -1548,6 +1586,7 @@ class Game {
     Sound.place(nd.mat);
     this.hand.doSwing();
     if (this.mode !== 'creative') this.inventory.consumeHeld();
+    if (id === B.SPONGE && this.bw) this.bw.soak(px, py, pz);
     if (nd.falls) this.fallBlock(px, py, pz, this.mode !== 'creative');
     return true;
   }
@@ -1706,6 +1745,7 @@ class Game {
   pearlLand(owner, x, y, z) {
     this.worldFx('ender', x, y + 0.5, z);
     const pl = owner || this.player;
+    if (this.bw && !pl.targetable) return;   // (its thrower has died since)
     if (pl === this.player) { if (this.state !== 'dead') this.teleportPlayer(x, y, z, true); }
     else if (this.net && this.net.isHost && pl.alivePlayer) this.net.send({ t: 'tp', to: pl.id, x: r2(x), y: r2(y), z: r2(z) });
   }
@@ -1892,10 +1932,11 @@ class Game {
       this.hand.doSwing();
       return true;
     }
+    if (this.bw && !this.bw.mayPlace(x, y, z)) return false;
     if (cur > 0 && BLOCKS[cur].fluidBreaks && this.mode !== 'creative') for (const [did, n] of this.dropsFor(cur, true)) this.spawnItem({ id: did, count: n }, x + 0.5, y + 0.3, z + 0.5);
     w.setBlock(x, y, z, ITEMS[held.id].places);
     Sound.bucket(false, held.id === I.LAVA_BUCKET);
-    this.swapHeld(I.BUCKET);
+    if (this.bw) this.inventory.consumeHeld(); else this.swapHeld(I.BUCKET);
     this.hand.doSwing();
     return true;
   }
@@ -2059,10 +2100,12 @@ class Game {
   // ---------- combat ----------
   weaponStats() {
     const t = this.heldTool();
+    if (this.bw) return { attack: (this.inventory.held && BW_ATTACK[this.inventory.held.id]) || 1, speed: 20, tool: t };
     return { attack: t && t.attack ? t.attack : 1, speed: t && t.atkSpeed ? t.atkSpeed : 4, tool: t };
   }
 
-  attackProgress() { return clamp(this.attackTimer * this.weaponStats().speed, 0, 1); }
+  // (in Bed Wars every hit is a full one, however soon after the last)
+  attackProgress() { return this.bw ? 1 : clamp(this.attackTimer * this.weaponStats().speed, 0, 1); }
 
   // damage and knockback of a melee hit right now (charge, critical jump hits, sprint knockback), with the
   // weapon's enchantments: sharpness (or smite against the undead, bane against spiders), knockback, fire aspect
@@ -2086,6 +2129,7 @@ class Game {
   }
 
   attackMob(m) {
+    if (this.bw && m.team !== undefined && m.team === this.bw.myTeam) { Sound.swing(); return; }
     const h = this.meleeHit(m);
     if (h.loot) m.looting = h.loot;
     if (!m.hurt(h.dmg, this.player.pos, h.kb, true, null, h.fire)) { Sound.swing(); return; }
@@ -2309,7 +2353,10 @@ class Game {
     this.targetPlayer = ph ? ph.target : null;
     this.targetVehicle = vFirst && !ph ? vh.vehicle : null;
     this.targetMob = mh && !ph && !vFirst ? mh.mob : null;
-    if (this.targetMob || this.targetPlayer || this.targetVehicle) hit = null;
+    // Bed Wars: a shopkeeper in front of everything else
+    const npc = this.bw ? this.bw.npcAt(cam.position, dir, ph ? ph.dist : mh ? mh.dist : hit ? hit.dist : REACH) : null;
+    if (npc) this.targetMob = this.targetPlayer = null;
+    if (this.targetMob || this.targetPlayer || this.targetVehicle || npc) hit = null;
     this.target = hit;
     if (hit) {
       const bx = B_BOX[hit.id] || [0, 0, 0, 1, 1, 1];
@@ -2328,7 +2375,7 @@ class Game {
       const key = hit.x + ',' + hit.y + ',' + hit.z;
       if (key !== this.breakKey) { this.breakKey = key; this.breakProgress = 0; }
       const def = BLOCKS[hit.id];
-      if ((def.hardness >= 0 || creative) && this.breakCooldown <= 0) {
+      if ((def.hardness >= 0 || creative) && this.breakCooldown <= 0 && (!this.bw || this.bw.mayBreak(hit))) {
         if (creative) {
           this.breakBlock(hit, false);
           this.breakCooldown = 0.22;
@@ -2361,6 +2408,10 @@ class Game {
     } else this.crack.visible = false;
 
     // ----- placing / eating / bow / pistol / shears / shield -----
+    if (this.bw && this.mouse.right && this.placeCooldown <= 0) {
+      if (npc) { this.mouse.right = false; this.bw.openShop(npc); return; }
+      if (this.bw.useItem(this.inventory.held, hit)) { this.placeCooldown = 0.25; this.mouse.right = false; return; }
+    }
     if (this.shieldUp) { this.bowCharge = 0; this.hand.pull = 0; this.gunClick = false; this.eatTimer = 0; return; }
     const held = this.inventory.held;
     const food = held && ITEMS[held.id].food;
@@ -2425,6 +2476,7 @@ class Game {
         if (this.eatSoundT <= 0) { this.eatSoundT = 0.22; Sound.eat(); this.hand.doSwing(); }
         if (this.eatTimer >= 1.2) {
           p.eat(food);
+          if (this.bw) this.bw.drank(held.id);
           if (food.milk) Sound.drink();
           if (!creative) this.inventory.consumeHeld();
           if (food.returns && !creative) {
@@ -2564,6 +2616,7 @@ class Game {
 
   spawnThrown(id, x, y, z, vx, vy, vz, owner) {
     if (this.net && this.net.isClient) { this.net.send({ t: 'throw', id, p: [r2(x), r2(y), r2(z)], v: [r2(vx), r2(vy), r2(vz)] }); return; }
+    if (this.bw && this.bw.thrown(id, x, y, z, vx, vy, vz, owner)) return;
     // an X더의 눈 flies towards the nearest stronghold
     if (id === I.ENDER_EYE) {
       const s = this.world.strongholds.locate(Math.floor(x), Math.floor(z));
@@ -2625,7 +2678,7 @@ class Game {
   tick(dt) {
     const p = this.player, st = this.state;
     // with LAN friends the world never stops, even in the pause menu
-    const running = st === 'playing' || st === 'inventory' || st === 'dead' || st === 'chat' || (st === 'paused' && !!this.net);
+    const running = st === 'playing' || st === 'inventory' || st === 'dead' || st === 'chat' || (st === 'paused' && !!(this.net || this.bw));
     // chunk streaming continues except when paused (so the world fills in), faster while the land around the
     // player is still missing (after a portal, a respawn, a teleport)
     this.updateChunks(st === 'paused' ? 4 : this.travelWait > 0.1 ? 24 : 8, p.pos);
@@ -2682,6 +2735,7 @@ class Game {
       }
       this.attackTimer += dt;
       Sound.setListener(p.pos.x, p.eyeY, p.pos.z, p.yaw);
+      if (this.bw) this.bw.tick(dt);
       this.mobs.update(dt);
       this.vehicles.update(dt);
       if (this.net) this.net.tick(dt);
@@ -2921,6 +2975,13 @@ function playWorldFx(g, kind, x, y, z) {
     // a hit stopped by a shield; a shield broken, or knocked aside by an axe
     case 'shield': Sound.shieldBlock(x, y, z); burst(5, () => [1, 0.8 + R() * 0.2, 0.45], 4, 1.2, 0.25, 8); break;
     case 'shieldbreak': Sound.shieldBreak(x, y, z); burst(14, () => (R() < 0.5 ? [0.5, 0.35, 0.2] : [0.13, 0.48, 0.5]), 4, 2.5, 0.7, 14); break;
+    case 'fireball': Sound.fireball(x, y, z); break;
+    case 'build': {
+      const vol = 0.7 * (1 - g.player.pos.distanceTo(new THREE.Vector3(x, y, z)) / 16);
+      if (vol > 0.01) Sound.matSound('cloth', 1.1, vol);
+      burst(3, [0.9, 0.9, 0.9], 0.8, 0.6, 0.4, 2);
+      break;
+    }
     case 'breath': Sound.fireball(x, y, z); burst(24, () => [0.7 + R() * 0.3, 0.2, 0.85], 4, 1.5, 0.8, -0.3); break;
   }
 }

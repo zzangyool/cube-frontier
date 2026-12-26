@@ -140,7 +140,7 @@ class Player {
     // flowing water carries the player along
     this.flow = water ? fluidFlow(w, Math.floor(p.x), Math.floor(p.y + 0.1), Math.floor(p.z)) || fluidFlow(w, Math.floor(p.x), Math.floor(p.y + 1), Math.floor(p.z)) : null;
     // portals, fire and cobwebs the body touches, and the block underfoot (soul sand, magma)
-    let portal = false, fire = 0, endPortal = false, gateway = false, web = false;
+    let portal = false, fire = 0, endPortal = false, gateway = false, web = false, ladder = false;
     const h2 = P_W / 2;
     for (let y = Math.floor(p.y); y <= Math.floor(p.y + P_H - 0.01); y++)
       for (let z = Math.floor(p.z - h2); z <= Math.floor(p.z + h2 - 1e-7); z++)
@@ -153,13 +153,14 @@ class Player {
           else if (d.endPortal) { if (p.y < y + 0.75) endPortal = true; }   // (the sheet lies three quarters up its cell)
           else if (d.gateway) gateway = true;
           else if (d.web) web = true;
+          else if (d.ladder) ladder = true;
         }
     // a gateway's opening is only one block high: walking up against it is enough
     if (!gateway) for (const [ox, oz] of [[h2 + 0.08, 0], [-h2 - 0.08, 0], [0, h2 + 0.08], [0, -h2 - 0.08]]) {
       const b = w.getBlock(Math.floor(p.x + ox), Math.floor(p.y + 0.1), Math.floor(p.z + oz));
       if (b > 0 && BLOCKS[b].gateway) gateway = true;
     }
-    this.inPortal = portal; this.inFire = fire; this.inEndPortal = endPortal; this.inGateway = gateway; this.inWeb = web;
+    this.inPortal = portal; this.inFire = fire; this.inEndPortal = endPortal; this.inGateway = gateway; this.inWeb = web; this.onLadder = ladder;
     this.onCactus = w.touchesCactus(p.x, p.y, p.z, h2, P_H);
     this.under = w.getBlock(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
   }
@@ -192,6 +193,7 @@ class Player {
     if (this.onGround && !this.flying && this.under === B.SOUL_SAND) speed *= 0.45;   // soul sand drags at the feet
     if (g.shieldUp) speed *= SHIELD_SLOW;
     if (this.inWeb && !spectator) speed *= 0.2;                                         // a cobweb holds on
+    if (g.bw && !this.flying) speed *= g.bw.speedFactor;                                 // potions and traps
     const k = this.flying ? 8 : (this.onGround ? 14 : (this.inWater ? 6 : 2.5));
     const a = Math.min(1, k * dt);
     const cur = this.flow && !this.flying ? 2.4 : 0;
@@ -215,8 +217,13 @@ class Player {
       this.vel.y -= GRAVITY * dt;
       if (this.vel.y < -60) this.vel.y = -60;
       if (this.inWeb) { this.vel.y = clamp(this.vel.y, -1.2, 1.5); this.fallPeak = null; }
-      if (input.jump && this.onGround) {
-        this.vel.y = JUMP_V;
+      // a ladder: up by walking against it or by jumping, slowly down otherwise (Shift: hold on)
+      if (this.onLadder) {
+        const up = input.jump || (this.collidedH && len > 0.1);
+        this.vel.y = up ? 3.2 : Math.max(this.vel.y, input.down ? 0 : -3);
+        this.fallPeak = null;
+      } else if (input.jump && this.onGround) {
+        this.vel.y = g.bw ? g.bw.jumpSpeed : JUMP_V;
         this.addExhaustion(this.sprinting ? 0.2 : 0.05);
         if (this.sprinting) { this.vel.x += wx * 1.5; this.vel.z += wz * 1.5; }
       }
@@ -259,7 +266,7 @@ class Player {
       // pool in the same step it enters the water
       if (isWater(g.world.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.05), Math.floor(this.pos.z)))) this.fallPeak = null;
       if (this.fallPeak !== null) {
-        const d = this.fallPeak - this.pos.y;
+        const d = this.fallPeak - this.pos.y - (g.bw ? g.bw.softLanding : 0);
         if (d > 3.4) this.damage(Math.floor(d - 3), '높은 곳에서 떨어졌습니다', null, 0, FALL);
         if (d > 1.2) Sound.step('stone', 1.4);
       }
@@ -375,6 +382,7 @@ class Player {
   // blast: its push is worked out elsewhere); opt.axe: a blow with an axe, which knocks a shield aside
   damage(n, cause, src, kb, opt) {
     if (this.game.mode !== 'survival' || n <= 0 || this.health <= 0) return false;
+    if (this.game.bw && !this.game.bw.mortal) return false;   // (in the waiting room, or once it's over)
     // (a raised shield stops what has a place it comes from, unless armour is no help against it either)
     const at = (opt && opt.from) || src;
     if (at && !(opt && opt.raw) && this.game.blockHit(n, at, opt)) return false;
@@ -400,6 +408,7 @@ class Player {
       if (this.onGround || this.inWater) this.vel.y = Math.max(this.vel.y, 5);
       this.onGround = false;
     }
+    if (this.game.bw) this.game.bw.gotHurt();
     this.hurtTime = 0.4;
     this.invuln = 0.45;
     this.addExhaustion(0.1);

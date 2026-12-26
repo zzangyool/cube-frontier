@@ -82,7 +82,7 @@ class PrimedTNT {
     this.age += dt;
     this.fuse -= dt;
     if (this.fuse <= 0) {
-      explode(g, this.pos.x, this.pos.y + 0.06, this.pos.z, BLOCKS[this.id].tnt, this.id === B.MEGA_TNT ? 'mega_tnt' : 'tnt');
+      explode(g, this.pos.x, this.pos.y + 0.06, this.pos.z, BLOCKS[this.id].tnt, this.id === B.MEGA_TNT ? 'mega_tnt' : 'tnt', { by: this.by });
       return false;
     }
     if (w.getChunk(Math.floor(this.pos.x) >> 4, Math.floor(this.pos.z) >> 4)) {
@@ -127,7 +127,7 @@ function exposure(world, cx, cy, cz, x0, y0, z0, x1, y1, z1) {
 }
 
 // opts.fire: sets fires around (a ghast's fireball, a bed in the Nether); opts.byPlayer: the player who sent it (a
-// fireball hit back at its ghast), credited with the kills
+// fireball hit back at its ghast), credited with the kills; opts.by: in Bed Wars, the name of the player whose blast it is
 function explode(game, x, y, z, power, source, opts) {
   opts = opts || {};
   const w = game.world;
@@ -142,7 +142,7 @@ function explode(game, x, y, z, power, source, opts) {
       if (b < 0 || by < 0 || by >= CH) break;
       if (b > 0) {
         f -= (BLOCKS[b].blast + 0.3) * 0.3;
-        if (f > 0 && BLOCKS[b].hardness >= 0) hit.set(bx + ',' + by + ',' + bz, [bx, by, bz, b]);
+        if (f > 0 && BLOCKS[b].hardness >= 0 && (!game.bw || game.bw.blastable(bx, by, bz, b, source))) hit.set(bx + ',' + by + ',' + bz, [bx, by, bz, b]);
       }
       px += dx * 0.3; py += dy * 0.3; pz += dz * 0.3;
       f -= 0.22500001;
@@ -161,7 +161,7 @@ function explode(game, x, y, z, power, source, opts) {
     const l = d || 1;
     return { impact, nx: dx / l, ny: dy / l, nz: dz / l, dmg: Math.floor((impact * impact + impact) / 2 * 7 * R + 1) };
   };
-  const cause = { tnt: 'TNT에 날아갔습니다', mega_tnt: '메가 TNT에 날아갔습니다', creeper: 'X리퍼에게 폭파당했습니다', ghast: 'X스트의 화염구에 맞았습니다', bed: '침대가 폭발했습니다', crystal: 'X드 수정 폭발에 휘말렸습니다' }[source] || '폭발에 휘말렸습니다';
+  const cause = { tnt: 'TNT에 날아갔습니다', mega_tnt: '메가 TNT에 날아갔습니다', creeper: 'X리퍼에게 폭파당했습니다', ghast: 'X스트의 화염구에 맞았습니다', bed: '침대가 폭발했습니다', crystal: 'X드 수정 폭발에 휘말렸습니다', fireball: '화염구에 날아갔습니다' }[source] || '폭발에 휘말렸습니다';
   // players: this one and LAN friends (their own game applies the push and the damage)
   for (const p of game.allPlayers()) {
     const local = p === game.player;
@@ -170,7 +170,14 @@ function explode(game, x, y, z, power, source, opts) {
     if (!r || r.impact <= 0) continue;
     let dmg = r.dmg;
     if (diff === 0) dmg = 0; else if (diff === 1) dmg = Math.min(dmg / 2 + 1, dmg); else if (diff === 3) dmg *= 1.5;
-    const k = r.impact * 16;
+    let k = r.impact * 16;
+    if (game.bw) {
+      // Bed Wars: more of a push than a wound, least of all to whoever set it off; none of it hurts the team
+      const who = game.bw.nameOf(p), own = who === opts.by, ball = source === 'fireball';
+      dmg = own ? Math.min(dmg, ball ? 2 : 4) : game.bw.sameTeam(who, opts.by) ? 0 : Math.min(dmg, ball ? 5 : 9);
+      if (ball) k *= 1.35;
+      if (!own && dmg > 0) game.bw.noteHit(who, opts.by);
+    }
     const push = [r.nx * k, r.ny * k + r.impact * 4, r.nz * k];
     if (local) applyBlast(game, dmg, push, cause, { x, z });
     else p.blast(dmg, push, cause, { x: r2(x), z: r2(z) });
@@ -191,7 +198,7 @@ function explode(game, x, y, z, power, source, opts) {
     const r = impactOf(e.pos.x, e.pos.y + 0.2, e.pos.z, [e.pos.x - 0.2, e.pos.y, e.pos.z - 0.2, e.pos.x + 0.2, e.pos.y + 0.4, e.pos.z + 0.2]);
     if (!r || r.impact <= 0) continue;
     if (e.isTNT) { const k = r.impact * 16; e.vel.x += r.nx * k; e.vel.y += r.ny * k + 2; e.vel.z += r.nz * k; }
-    else e.removed = true;   // dropped items are destroyed by the blast
+    else if (!game.bw) e.removed = true;   // dropped items are destroyed by the blast
   }
 
   // ---------- apply block changes ----------
@@ -206,6 +213,7 @@ function explode(game, x, y, z, power, source, opts) {
     game.removeContainer(bx, by, bz, id);
     w.setBlock(bx, by, bz, B.AIR);
     removed.push([bx, by, bz]);
+    if (game.bw) continue;   // (no drops in Bed Wars)
     // TNT drops every block (like the original's modern rules); other blasts drop 1 / power
     if (source === 'tnt' || source === 'mega_tnt' || Math.random() < 1 / power) {
       for (const [did, n] of game.dropsFor(id, true)) {

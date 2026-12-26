@@ -2,6 +2,9 @@
 // ===== Mobs of the End and strongholds: X더맨, 좀벌레 (silverfish), X더 드래곤, X드 수정 (end crystal) =====
 // Loaded after mobs.js: adds to MOB_DEFS / MOB_TYPES and gives Mob their behaviours.
 
+// Bed Wars: a team's dragon leaves its own players alone
+const dragonSpares = (g, dragon, pl) => !!g.bw && !!dragon && dragon.team !== undefined && g.bw.teamOf(g.bw.nameOf(pl)) === dragon.team;
+
 const EM_BLACK = [24, 22, 28], EM_GREY = [40, 38, 46], EM_EYE = [204, 0, 250];
 const enderSkin = P(EM_BLACK, 0.12, { all: (x, y, w, h, rng) => (rng() < 0.08 ? noisy(EM_GREY, 0.1, rng) : undefined) });
 const SF_GREY = [124, 124, 130], SF_DARK = [86, 86, 92];
@@ -341,7 +344,7 @@ Object.assign(Mob.prototype, {
       this.healer = mgr.nearest(this.pos, m => m.def.crystal && !m.gone, 32);
       if (this.healer && this.health < this.maxHp) this.health = Math.min(this.maxHp, this.health + 1);
     }
-    const players = g.allPlayers().filter(pl => pl.targetable && Math.hypot(pl.pos.x - H.x, pl.pos.z - H.z) < 180);
+    const players = g.allPlayers().filter(pl => pl.targetable && Math.hypot(pl.pos.x - H.x, pl.pos.z - H.z) < 180 && !dragonSpares(g, this, pl));
     const nearestPl = () => { let b = null, bd = Infinity; for (const pl of players) { const d = pl.pos.distanceTo(this.pos); if (d < bd) { bd = d; b = pl; } } return b; };
     let goal = null, speed = 12, turn = 0.9;
     const setPhase = ph => { this.phase = ph; this.phaseT = 0; this.wp = null; this.shot = false; this.perchHurt = 0; this.aiming = false; };
@@ -452,7 +455,7 @@ Object.assign(Mob.prototype, {
   ramPlayers() {
     const boxes = this.hitBoxes();
     for (const pl of this.game.allPlayers()) {
-      if (!pl.targetable || (pl.dragonHitT || 0) > performance.now()) continue;
+      if (!pl.targetable || (pl.dragonHitT || 0) > performance.now() || dragonSpares(this.game, this, pl)) continue;
       const px = pl.pos.x, py = pl.pos.y + 0.9, pz = pl.pos.z;
       const i = boxes.findIndex(b => px > b[0] - 0.4 && px < b[3] + 0.4 && pz > b[2] - 0.4 && pz < b[5] + 0.4 && py > b[1] - 0.9 && py < b[4] + 0.9);
       if (i < 0) continue;

@@ -31,6 +31,7 @@ class World {
   constructor(seed, mods, gen) {
     this.seed = seed >>> 0;
     this.gen = gen || 1;
+    this.template = null;   // a made map instead of generated land (js/bedwars.js): { generate(chunk) }
     const s = this.seed;
     this.nCont = new SimplexNoise(s);
     this.nDetail = new SimplexNoise(s + 1);
@@ -68,7 +69,7 @@ class World {
   }
 
   getBlock(x, y, z) {
-    if (y < 0) return x <= END_EDGE ? B.AIR : B.BEDROCK;   // under the End there's only the void
+    if (y < 0) return x <= END_EDGE || this.template ? B.AIR : B.BEDROCK;   // under the End (and a made map) there's only the void
     if (y >= CH) return B.AIR;
     const c = this.getChunk(x >> 4, z >> 4);
     if (!c) return -1;
@@ -227,6 +228,7 @@ class World {
   }
 
   generate(chunk) {
+    if (this.template) { this.template.generate(chunk); this.applyMods(chunk, chunk.maxY); return; }
     // far to the east lies the Nether
     if (inNether(chunk.cx * CS)) { this.nether.generate(chunk); this.applyMods(chunk, chunk.maxY); return; }
     // far to the west lies the End

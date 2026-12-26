@@ -716,7 +716,7 @@ class Fireball {
         }
       }
       for (const pl of g.allPlayers()) {
-        if (pl === this.owner || !pl.targetable) continue;
+        if (pl === this.owner || !pl.targetable || (g.bw && g.bw.sameTeam(g.bw.nameOf(pl), g.bw.nameOf(this.owner)))) continue;
         if (Math.abs(nx - pl.pos.x) < 0.3 + rad && Math.abs(nz - pl.pos.z) < 0.3 + rad && ny > pl.pos.y - rad && ny < pl.pos.y + P_H + rad) { this.impact(nx, ny, nz, pl); return false; }
       }
       const b = w.getBlock(Math.floor(nx), Math.floor(ny), Math.floor(nz));

@@ -9,7 +9,7 @@ function blockItemGeometry(id) {
   if (_itemGeoCache[id]) return _itemGeoCache[id];
   const r = B_RENDER[id];
   let g;
-  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE || BLOCKS[id].rail) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE || BLOCKS[id].rail || BLOCKS[id].ladder) {
     g = null; // rendered as flat icon
   } else {
     g = new THREE.BoxGeometry(1, 1, 1);
@@ -175,6 +175,7 @@ class ItemEntity {
       if (pl.health > 0 && g.state !== 'dead' && g.mode !== 'spectator') consider(pl);
       if (g.net && g.net.isHost) for (const rp of g.net.remotes.values()) if (rp.canTake(this.stack.id)) consider(rp);
       if (who && best < 1.0) {
+        if (this.forge && g.bw) g.bw.shareForge(this, who);
         if (who !== pl) { g.net.give(who, this.stack); return false; }
         const left = g.inventory.addStack(this.stack);
         if (left < this.stack.count) Sound.pop();

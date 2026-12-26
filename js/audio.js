@@ -21,7 +21,7 @@ const Sound = {
   sfxVol: 0.8, musicVol: 0.5, musicOn: true, musicTimer: null, musicPlaying: false,
 
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running') this.ctx.resume(); return; }   // (an iPhone calls it 'interrupted' after a while in the background)
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const ctx = this.ctx = new AC();
@@ -45,6 +45,9 @@ const Sound = {
     const wet = ctx.createGain(); wet.gain.value = 0.55;
     this.reverb.connect(wet); wet.connect(this.music);
   },
+
+  // silent while the app is in the background (not suspended: the sounds made meanwhile would all play at once later)
+  hush(on) { if (this.ctx) this.master.gain.value = on ? 0 : 0.9; },
 
   applyVolumes() {
     if (!this.ctx) return;
@@ -296,6 +299,12 @@ const Sound = {
     if (!this.ctx) return;
     [130.8, 196, 261.6, 311.1, 392].forEach((f, i) => this.tone(f, 4.5, i < 2 ? 'sawtooth' : 'triangle', 0.09, f * 0.99, i * 0.03));
     this.noiseBurst('lowpass', 500, 0.7, 3.5, 0.4, 0, 0.4);
+  },
+  // Bed Wars: a bed destroyed (own: this player's team's), heard everywhere
+  bedGone(own) {
+    if (!this.ctx) return;
+    (own ? [220, 207, 165] : [330, 440, 660]).forEach((f, i) => this.tone(f, own ? 1.4 : 0.35, own ? 'sawtooth' : 'triangle', 0.14, own ? f * 0.8 : f, i * (own ? 0.18 : 0.1)));
+    this.noiseBurst('lowpass', own ? 400 : 900, 0.8, own ? 1.2 : 0.5, 0.3, 0, 0.5);
   },
   eyePlace(x, y, z) {
     const d = this.spatial(x, y, z, 16);

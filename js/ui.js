@@ -8,7 +8,7 @@ class UI {
   constructor(game) {
     this.chatHist = [];
     this.g = game;
-    this.screens = ['screen-title', 'screen-new', 'screen-load', 'screen-controls', 'screen-loading', 'screen-pause', 'screen-settings', 'screen-inventory', 'screen-death', 'screen-join', 'screen-lan'];
+    this.screens = ['screen-title', 'screen-new', 'screen-load', 'screen-controls', 'screen-loading', 'screen-pause', 'screen-settings', 'screen-inventory', 'screen-death', 'screen-join', 'screen-lan', 'screen-templates', 'screen-bw', 'screen-install'];
     this.lanMode = 'survival';
     this.selectedMode = 'survival';
     this.cursor = null;
@@ -53,6 +53,7 @@ class UI {
     this.bindInventory();
     this.bindLan();
     this.bindImport();
+    this.bw = new BedWarsUI(game, this);
   }
 
   // ---------- screens ----------
@@ -75,8 +76,9 @@ class UI {
   }
   // mode badge; spectators see no hotbar, bars or crosshair
   updateModeUI() {
-    const m = this.g.mode;
-    $('mode-badge').innerHTML = `${MODE_NAMES[m] || ''}<span class="mouse-only"> (G: 모드 변경)</span>`;
+    const m = this.g.mode, bw = !!this.g.bw;
+    document.body.classList.toggle('bw', bw);
+    $('mode-badge').innerHTML = bw ? '<span class="mouse-only">B: 대기실</span>' : `${MODE_NAMES[m] || ''}<span class="mouse-only"> (G: 모드 변경)</span>`;
     $('hud').classList.toggle('spectator', m === 'spectator');
     this.lastStatus = '';
   }
@@ -110,6 +112,14 @@ class UI {
         case 'controls': this.show('screen-controls'); break;
         case 'settings-title': this.settingsReturn = 'screen-title'; this.openSettings(); break;
         case 'back-title': this.show('screen-title'); break;
+        case 'install': App.install(this); break;
+        case 'fullscreen': App.toggleFullscreen(); break;
+        case 'templates': this.bw.openTemplates(); break;
+        case 'tpl-bedwars': this.bw.create(); break;
+        case 'bw-start': if (g.bw) g.bw.start(); break;
+        case 'bw-look': this.bw.closeLobby(); break;
+        case 'bw-lobby': this.bw.openLobby(); break;
+        case 'bw-retry': this.bw.openRoom(); break;
         case 'create-world': g.newWorld($('new-name').value.trim(), $('new-seed').value.trim(), this.selectedMode); break;
         case 'resume': g.resume(); break;
         case 'settings': this.settingsReturn = 'screen-pause'; this.openSettings(); break;
@@ -404,10 +414,12 @@ class UI {
 
   updatePauseMenu() {
     const net = this.g.net, client = !!(net && net.isClient);
-    $('btn-lan').classList.toggle('hidden', client);
+    const bw = !!this.g.bw;
+    $('btn-bw').classList.toggle('hidden', !bw);
+    $('btn-lan').classList.toggle('hidden', client || bw);
     $('btn-lan').textContent = net && net.isHost ? '멀티플레이 정보' : '멀티플레이 열기';
-    document.querySelector('#screen-pause [data-action="save"]').classList.toggle('hidden', client);
-    document.querySelector('#screen-pause [data-action="quit"]').textContent = client ? '나가기 (타이틀로)' : '저장하고 타이틀로';
+    document.querySelector('#screen-pause [data-action="save"]').classList.toggle('hidden', client || bw);
+    document.querySelector('#screen-pause [data-action="quit"]').textContent = client || bw ? '나가기 (타이틀로)' : '저장하고 타이틀로';
     const names = net ? (net.isHost ? [net.name, ...[...net.remotes.values()].map(r => r.name)] : net.playerNames()) : [];
     const where = net ? (net.kind === 'room' ? (net.isHost ? `방 코드 ${formatRoomCode(net.code)}` : '멀티플레이') : (net.isHost ? 'LAN 공개 중' : 'LAN 게임')) : '';
     $('pause-lan').textContent = net ? `${where} · ${names.length}명: ${names.join(', ')}` : '';
@@ -595,7 +607,7 @@ class UI {
       if (sl._msg !== msg) { sl._msg = msg; sl.firstChild.textContent = msg; }
     } else sl.style.opacity = 0;
     // experience bar and level
-    const showXp = g.mode === 'survival';
+    const showXp = g.mode === 'survival' && !g.bw;
     const xk = showXp ? `${p.xpLevel}|${Math.round(p.xpProgress * 182)}` : '-';
     if (xk !== this._xpKey) {
       this._xpKey = xk;
@@ -719,12 +731,14 @@ class UI {
     const cr = t.closest('[data-cid]');
     const bk = t.closest('[data-book]');
     const eo = t.closest('[data-eopt]'), tr = t.closest('[data-trade]');
+    if (t.closest('#bw-shop')) return this.bw.click(t);
     if (eo) this.onEnchantClick(+eo.dataset.eopt);
     else if (tr) this.g.doTrade(+tr.dataset.trade, shift ? 64 : 1);
     else if (slot) this.onSlotClick(slot.dataset.slot, button, shift);
     else if (cr) this.onCreativeClick(+cr.dataset.cid, button, shift);
     else if (bk) this.onBookClick(+bk.dataset.book, shift);
     else if (t.closest('#book-btn')) { Sound.click(); this.bookOpen = !this.bookOpen; this.renderBook(); this.fitInventory(); }
+    else if ((t.id === 'inv-trash' || t === scr) && this.cursor && this.g.bw && this.g.bw.bound(this.cursor.id)) this.toast('버릴 수 없는 아이템입니다');
     else if (t.id === 'inv-trash') { if (this.cursor) { this.cursor = null; Sound.click(); this.renderCursor(); } }
     else if (t.closest('#inv-quick')) { Sound.click(); this.setQuick(!this.quick); }
     else if (t.closest('#inv-close')) { Sound.click(); this.g.closeInventory(); }
@@ -740,7 +754,7 @@ class UI {
   // and dragging a stack out of a slot picks it up and puts it down in the slot where the finger lifts.
   // With the quick move button switched on, a tap is a quick move. Lists (all items, recipes, trades) scroll by swiping.
   bindInventoryTouch(scr) {
-    const HIT = '[data-slot],[data-cid],[data-book],[data-eopt],[data-trade],#book-btn,#inv-trash,#inv-quick,#inv-close';
+    const HIT = '[data-slot],[data-cid],[data-book],[data-eopt],[data-trade],[data-shoptab],[data-shop],[data-up],[data-trap],#book-btn,#inv-trash,#inv-quick,#inv-close';
     const HOLD_MS = 450, MOVE = 10;
     const at = (e, sel) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.closest(sel); };
     const slotAt = e => at(e, '[data-slot]');
@@ -817,18 +831,22 @@ class UI {
     tt.style.top = top + 'px';
   }
 
-  // shrink the inventory to fit a narrow screen (a tablet held upright), so no part of it is out of reach
+  // shrink the inventory to fit a narrow screen (a tablet held upright), so no part of it is out of reach or under a
+  // phone's notch (the screen's padding keeps clear of that)
   fitInventory() {
     const scr = $('screen-inventory'), wrap = scr.querySelector('.inv-wrap');
     if (!wrap || scr.classList.contains('hidden')) return;
     wrap.style.zoom = '';
-    const s = Math.min(1, (window.innerWidth - 12) / wrap.offsetWidth, (window.innerHeight - 12) / wrap.offsetHeight);
+    const css = getComputedStyle(scr), px = (...sides) => sides.reduce((n, k) => n + parseFloat(css['padding' + k]), 12);
+    const s = Math.min(1, (window.innerWidth - px('Left', 'Right')) / wrap.offsetWidth, (window.innerHeight - px('Top', 'Bottom')) / wrap.offsetHeight);
     if (s < 0.99) wrap.style.zoom = Math.max(0.5, s).toFixed(3);
   }
 
   showTooltip(e) {
-    const el = e.target.closest('[data-slot],[data-cid],[data-book],[data-tstack],[data-eopt]');
+    const el = e.target.closest('[data-slot],[data-cid],[data-book],[data-tstack],[data-eopt],[data-shop],[data-up],[data-trap]');
     const tt = $('tooltip');
+    const offer = el && el.closest('#bw-shop') ? this.bw.tip(el) : null;
+    if (offer) { tt.innerHTML = offer; tt.classList.remove('hidden'); return; }
     if (!el) { tt.classList.add('hidden'); return; }
     let id = null, extra = '', stack = null;
     if (el.dataset.eopt !== undefined) {
@@ -878,7 +896,8 @@ class UI {
       else if (def.tool && def.tool.type === 'igniter') extra = '우클릭: 불 붙이기 · TNT 점화 · 흑요석 틀 안에서: X더 차원문 열기';
       else if (def.tool && def.tool.attack && !extra) extra = `채굴 속도 x${def.tool.speed} · 공격력 ${def.tool.attack}`;
       if (id === I.BONE_MEAL) extra = '잔디 블록에 우클릭: 풀과 꽃이 자람 · 작물에 우클릭: 빨리 자람';
-      if (id === B.TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발';
+      if (this.g.bw && BW_TIPS[id]) extra = BW_TIPS[id];
+      else if (id === B.TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발';
       if (id === B.MEGA_TNT) extra = '부싯돌과 부시로 점화 · 4초 후 폭발 · 폭발력과 반경이 TNT의 1.5배';
       if (def.armor) extra = `방어 +${def.armor.def}${def.armor.tough ? `, 방어 강도 +${def.armor.tough}` : ''} · ${ARMOR_SLOT_NAMES[def.armor.slot]} · 들고 우클릭: 착용`;
       if (def.shield) extra = '우클릭(누르고 있기): 앞에서 오는 공격 막기 · 왼손에 들 수 있음 (F)';
@@ -931,13 +950,14 @@ class UI {
     tt.classList.remove('hidden');
   }
 
+  // (in Bed Wars there is no crafting: 'bag' is the own inventory there, 'shop' and 'upgrades' are the shopkeepers)
   // kind: null (own inventory) | 'table' | 'furnace' | 'chest' | 'enchant' | 'trade'
   // data: the furnace / chest, the enchanting table ({ pos, shelves }) or the villager ({ mob, data, nid, remote })
   openInventory(kind, data, pos) {
     const g = this.g, creative = g.mode === 'creative';
     this.cursor = null; this.ghost = null;
     this.setQuick(false);
-    this.kind = ['table', 'furnace', 'chest', 'enchant', 'trade'].includes(kind) ? kind : (creative ? 'creative' : 'player');
+    this.kind = ['table', 'furnace', 'chest', 'enchant', 'trade', 'shop', 'upgrades'].includes(kind) ? kind : g.bw ? 'bag' : (creative ? 'creative' : 'player');
     this.size = this.kind === 'table' ? 3 : this.kind === 'player' ? 2 : 0;
     this.grid = this.size ? new Array(this.size * this.size).fill(null) : null;
     this.furnace = this.kind === 'furnace' ? data : null;
@@ -1009,7 +1029,11 @@ class UI {
       box.innerHTML = `<div class="inv-title" id="trade-title"></div><div class="vxp"><div id="trade-xp"></div></div>
         <div class="trade-list" id="trade-list"></div>
         <div class="inv-help">클릭: 한 번 거래 · Shift+클릭: 가능한 만큼 거래 · 거래할수록 주민의 레벨이 올라 새 거래가 열립니다</div>`;
+    } else if (this.kind === 'shop' || this.kind === 'upgrades') {
+      box.innerHTML = this.bw.shopFrame(this.kind);
+      this.bw.renderShop();
     } else box.innerHTML = '';
+    box.parentElement.classList.toggle('shop', !!box.querySelector('#bw-shop'));
     box.classList.toggle('hidden', !box.innerHTML);
   }
 
@@ -1044,6 +1068,7 @@ class UI {
   }
   accepts(ref, s) {
     if (!s) return true;
+    if (this.g.bw && (ref[0] === 'a' || (ref[0] === 'k' && this.g.bw.bound(s.id)))) return false;   // what a Bed Wars player can't give away
     if (ref[0] === 'a') { const a = ITEMS[s.id].armor; return !!a && a.slot === +ref.slice(1) && s.count === 1; }
     if (ref[0] === 'h') return isShield(s) && s.count === 1;
     if (ref === 'el') return s.id === I.LAPIS;
@@ -1275,6 +1300,7 @@ class UI {
     const g = this.g, inv = g.inventory;
     Sound.click();
     this.ghost = null;
+    if (g.bw && ref[0] === 'a') { this.toast('갑옷은 상점에서만 바꿀 수 있습니다'); return; }
     if (ref === 'o') { this.takeCraft(shift); this.refreshAfterChange(); return; }
     if (ref === 'fo') {
       const s = this.slotGet('fo'), before = s ? s.count : 0;

@@ -15,6 +15,7 @@ class Inventory {
     this.offhand = null;                   // the shield on the left arm (the slot takes nothing else)
     this.selected = 0;
     this.onChange = null;
+    this.lasting = false;                  // Bed Wars: nothing wears out
   }
 
   armorPoints() { let n = 0; for (const s of this.armor) if (s) n += ITEMS[s.id].armor.def; return n; }
@@ -23,6 +24,7 @@ class Inventory {
 
   // a hit wears every worn piece; returns the names of pieces that broke
   damageArmor(dmg) {
+    if (this.lasting) return [];
     const wear = Math.max(1, Math.floor(dmg / 4)), broke = [];
     for (let i = 0; i < 4; i++) {
       const s = this.armor[i];
@@ -125,7 +127,7 @@ class Inventory {
 
   damageHeld() {
     const s = this.held;
-    if (!s || s.dur === undefined) return false;
+    if (!s || s.dur === undefined || this.lasting) return false;
     // unbreaking: a 1 in (level + 1) chance to wear at all
     const ub = enchLevel(s, 'unbreaking');
     if (ub && Math.random() >= 1 / (ub + 1)) return false;

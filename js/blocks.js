@@ -46,10 +46,21 @@ const B = {
   RAIL_CURVE: 195,                                             // + 0..3: joins facing c and c + 1 (N-E, E-S, S-W, W-N)
   POWERED_RAIL: 199,                                           // + shape 0..5 (along Z, along X, rising towards facing 0..3) + 6 when off
   MEGA_TNT: 211,
+  // Bed Wars: blocks in the teams' colours (red, then blue) and what else its shop sells
+  WOOL_RED: 212, WOOL_BLUE: 213, TERRA_RED: 214, TERRA_BLUE: 215, BLAST_GLASS_RED: 216, BLAST_GLASS_BLUE: 217,
+  BED_RED: 218, BED_BLUE: 226,                                 // + facing + head * 4, like BED
+  LADDER: 234,                                                 // + facing 0..3 (the side of the block it hangs on)
+  SPONGE: 238, ENDER_CHEST: 239,                               // ender chest + facing
 };
 const SPAWNER_MOBS = ['zombie', 'skeleton', 'spider'];
 // facing: 0 = -Z (north), 1 = +X (east), 2 = +Z (south), 3 = -X (west)
 const FACE_DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+// the two Bed Wars teams' colours, for their blocks
+const TEAM_RGB = [
+  { name: '빨간색', wool: [176, 38, 34], terra: [152, 62, 46], glass: [206, 50, 46] },
+  { name: '파란색', wool: [44, 70, 190], terra: [66, 78, 150], glass: [56, 92, 220], bed: [[36, 60, 176], [24, 40, 128]] },
+];
 
 // natural sheep colours -> wool block + RGB used to tint the sheep's fleece
 const WOOL_COLORS = [
@@ -87,6 +98,9 @@ const I = {
   MINECART: 397, BOAT: 398,
   PISTOL: 399, BULLET: 400,
   SHIELD: 401,
+  // sold in the Bed Wars shop
+  POTION_SPEED: 402, POTION_JUMP: 403, POTION_INVIS: 404, MAGIC_MILK: 405, BEDBUG: 406, DREAM_DEFENDER: 407,
+  BRIDGE_EGG: 408, POPUP_TOWER: 409, GOLD_PICKAXE: 410, FIREBALL: 411,
 };
 
 // armour: points per piece and durability multiplier follow the original game
@@ -665,25 +679,59 @@ PAINT.chestSide = (t, rng, front) => {
   }
   if (front) for (let y = 5; y <= 9; y++) for (let x = 7; x <= 8; x++) t.set(x, y, y === 5 || y === 9 ? [64, 64, 70] : [196, 196, 204]);
 };
-// bed: red blanket, white pillow at the head end (row 0 is the far end of the head half), wooden frame
-PAINT.bedTop = (t, rng, head) => {
+// bed: a red blanket (or c, with darker edges in e), white pillow at the head end (row 0 is the far end of the head half), wooden frame
+PAINT.bedTop = (t, rng, head, cloth = [168, 28, 32], edge = [128, 18, 22]) => {
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
     const pillow = head && y >= 1 && y <= 6 && x >= 2 && x <= 13;
-    let c = pillow ? vary([236, 236, 230], (y === 6 ? 0.82 : 0.97) + (rng() - 0.5) * 0.05) : vary([168, 28, 32], 0.95 + (rng() - 0.5) * 0.1);
-    if (!pillow && (x === 0 || x === 15)) c = vary([128, 18, 22], 1);
-    if (!head && y === 15) c = vary([128, 18, 22], 1);
+    let c = pillow ? vary([236, 236, 230], (y === 6 ? 0.82 : 0.97) + (rng() - 0.5) * 0.05) : vary(cloth, 0.95 + (rng() - 0.5) * 0.1);
+    if (!pillow && (x === 0 || x === 15)) c = vary(edge, 1);
+    if (!head && y === 15) c = vary(edge, 1);
     if (!pillow && ((x + y * 3) % 9 === 0)) c = vary(c, 0.88);
     t.set(x, y, c);
   }
 };
-PAINT.bedSide = (t, rng) => {
+PAINT.bedSide = (t, rng, cloth = [168, 28, 32]) => {
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
     let c;
-    if (y <= 9) c = vary([168, 28, 32], 0.95 + (rng() - 0.5) * 0.1);
+    if (y <= 9) c = vary(cloth, 0.95 + (rng() - 0.5) * 0.1);
     else if (y <= 11) c = vary([232, 232, 226], 0.96 + (rng() - 0.5) * 0.05);
     else c = vary([128, 88, 46], (x <= 2 || x >= 13 ? 0.8 : 1) + (rng() - 0.5) * 0.08);
     t.set(x, y, c);
   }
+};
+// ----- Bed Wars -----
+// blast-proof glass: glass with a frame (and a faint weave) in the team's colour
+PAINT.teamGlass = (t, rng, c) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x === 0 || y === 0 || x === 15 || y === 15, inner = x === 1 || y === 1 || x === 14 || y === 14;
+    if (edge) t.set(x, y, vary(c, 0.85 + rng() * 0.15));
+    else if (inner && (x + y) % 2) t.set(x, y, vary(c, 1.15));
+    else if ((x + y === 9 || x + y === 11) && x > 2 && y > 2) t.set(x, y, mix3(c, [255, 255, 255], 0.6));
+    else if ((x + y) % 4 === 0 && (x - y + 32) % 4 === 0) t.set(x, y, vary(c, 1.05));
+    else t.set(x, y, [0, 0, 0], 0);
+  }
+};
+PAINT.ladder = (t, rng) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const rail = x === 2 || x === 3 || x === 12 || x === 13, rung = y % 4 === 1 || y % 4 === 2;
+    if (rail) t.set(x, y, vary([150, 112, 62], (x % 2 ? 0.8 : 1) + (rng() - 0.5) * 0.12));
+    else if (rung && x > 0 && x < 15) t.set(x, y, vary([170, 130, 76], (y % 4 === 2 ? 0.72 : 1) + (rng() - 0.5) * 0.1));
+    else t.set(x, y, [0, 0, 0], 0);
+  }
+};
+PAINT.sponge = (t, rng) => {
+  const n = smooth16(rng, 8);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) t.set(x, y, vary([206, 204, 78], 1 + n[y * 16 + x] * 0.12 + (rng() - 0.5) * 0.08));
+  for (let k = 0; k < 16; k++) { const x = rng() * 15 | 0, y = rng() * 15 | 0; t.set(x, y, [128, 122, 36]); t.set(x + 1, y, [150, 144, 46]); if (rng() < 0.5) t.set(x, y + 1, [150, 144, 46]); }
+};
+// an X더 chest: a chest of obsidian with green trim
+PAINT.enderChest = (t, rng, side, front) => {
+  PAINT.obsidian(t, rng);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const edge = x <= 1 || x >= 14 || y >= 15 || (side ? y <= 2 : y <= 1 || y >= 14);
+    if (edge) t.set(x, y, vary([38, 58, 60], 0.8 + rng() * 0.3)); else if (side && y === 7) t.set(x, y, [16, 28, 30]);
+  }
+  if (front) for (let y = 5; y <= 9; y++) for (let x = 7; x <= 8; x++) t.set(x, y, y === 5 || y === 9 ? [20, 90, 76] : [90, 232, 190]);
 };
 PAINT.mossyCobble = (t, rng) => {
   PAINT.cobble(t, rng);
@@ -1172,7 +1220,7 @@ function buildAtlas() {
   addTile('chest_front', (t, r) => PAINT.chestSide(t, r, true));
   addTile('bed_head_top', (t, r) => PAINT.bedTop(t, r, true));
   addTile('bed_foot_top', (t, r) => PAINT.bedTop(t, r, false));
-  addTile('bed_side', PAINT.bedSide);
+  addTile('bed_side', (t, r) => PAINT.bedSide(t, r));
   addTile('mossy_cobble', PAINT.mossyCobble);
   addTile('spawner', PAINT.spawner);
   addTile('obsidian', PAINT.obsidian);
@@ -1243,6 +1291,20 @@ function buildAtlas() {
   addTile('mega_tnt_side', PAINT.megaTntSide);
   addTile('mega_tnt_top', (t, r) => PAINT.megaTntTop(t, r, false));
   addTile('mega_tnt_bottom', (t, r) => PAINT.megaTntTop(t, r, true));
+  TEAM_RGB.forEach(({ wool, terra, glass, bed }, k) => {
+    addTile('team_wool_' + k, (t, r) => PAINT.wool(t, r, wool));
+    addTile('team_terra_' + k, (t, r) => PAINT.noise(t, r, terra, 0.06));
+    addTile('team_glass_' + k, (t, r) => PAINT.teamGlass(t, r, glass));
+    if (!bed) return;   // (the red team's bed is the ordinary one)
+    addTile('team_bed_head_' + k, (t, r) => PAINT.bedTop(t, r, true, bed[0], bed[1]));
+    addTile('team_bed_foot_' + k, (t, r) => PAINT.bedTop(t, r, false, bed[0], bed[1]));
+    addTile('team_bed_side_' + k, (t, r) => PAINT.bedSide(t, r, bed[0]));
+  });
+  addTile('ladder', PAINT.ladder);
+  addTile('sponge', PAINT.sponge);
+  addTile('ender_chest_top', (t, r) => PAINT.enderChest(t, r, false, false));
+  addTile('ender_chest_side', (t, r) => PAINT.enderChest(t, r, true, false));
+  addTile('ender_chest_front', (t, r) => PAINT.enderChest(t, r, true, true));
 
   const c = document.createElement('canvas');
   c.width = c.height = ATLAS_PX;
@@ -1532,6 +1594,31 @@ function initRegistry() {
   defBlock(B.MUMMY_SPAWNER, '몬스터 스포너 (미라)', {
     tiles: 'spawner', opaque: false, cutout: true, hardness: 5, tool: 'pickaxe', tier: 1, needsTool: true, mat: 'metal', drop: null, spawner: 'mummy', tick: true, blast: 5, xp: [15, 43],
   });
+  // ----- Bed Wars (none of these are in the creative inventory) -----
+  TEAM_RGB.forEach(({ name, bed }, k) => {
+    defBlock(B.WOOL_RED + k, name + ' 양털', { tiles: 'team_wool_' + k, hardness: 0.8, tool: 'shears', mat: 'cloth', hidden: true, blast: 0.8 });
+    defBlock(B.TERRA_RED + k, name + ' 테라코타', { tiles: 'team_terra_' + k, hardness: 1.25, tool: 'pickaxe', tier: 1, needsTool: true, hidden: true, blast: 4.2 });
+    // no explosion gets through it
+    defBlock(B.BLAST_GLASS_RED + k, '방폭 유리', { tiles: 'team_glass_' + k, hardness: 0.3, opaque: false, cutout: true, cullSelf: true, mat: 'glass', drop: null, hidden: true, blast: 3600000 });
+    for (let h = 0; h < 2; h++) for (let f = 0; f < 4; f++) {
+      const top = (bed ? `team_bed_${h ? 'head' : 'foot'}_${k}` : h ? 'bed_head_top' : 'bed_foot_top'), side = bed ? 'team_bed_side_' + k : 'bed_side';
+      defBlock(B.BED_RED + k * 8 + f + h * 4, name + ' 침대', {
+        tiles: { top, bottom: 'planks', side }, render: R_BED, opaque: false, hardness: 0.2, mat: 'cloth', facing: f, bed: { head: h }, team: k,
+        drop: null, pick: I.BED, hidden: true, colH: 9, blast: 0.2,
+      });
+    }
+  });
+  for (let f = 0; f < 4; f++) {
+    defBlock(B.LADDER + f, '사다리', {
+      tiles: 'ladder', render: R_BOX, box: rotBox([0, 0, 0, 1, 1, 2 / 16], f), solid: false, opaque: false, cutout: true, hardness: 0.4, tool: 'axe', mat: 'wood',
+      facing: f, ladder: true, drop: B.LADDER, pick: B.LADDER, hidden: true, blast: 0.4,
+    });
+    defBlock(B.ENDER_CHEST + f, 'X더 상자', {
+      tiles: { top: 'ender_chest_top', bottom: 'ender_chest_top', side: 'ender_chest_side', front: 'ender_chest_front' }, render: R_BOX, box: [1 / 16, 0, 1 / 16, 15 / 16, 14 / 16, 15 / 16],
+      opaque: false, hardness: -1, mat: 'stone', facing: f, drop: null, pick: B.ENDER_CHEST, hidden: true, colH: 14, light: 7, blast: 3600000,
+    });
+  }
+  defBlock(B.SPONGE, '스펀지', { tiles: 'sponge', hardness: 0.6, mat: 'grass', hidden: true, blast: 0.6 });
   // what fire burns (TNT it lights instead)
   for (const id of [B.PLANKS, B.LOG, B.LEAVES, B.BOOKSHELF, B.FENCE, B.CRAFTING_TABLE, B.TALL_GRASS, B.FLOWER_RED, B.FLOWER_YELLOW, B.TNT, B.MEGA_TNT, B.DEAD_BUSH, ...WOOL_COLORS.map(w => w.id)]) B_FLAM[id] = 1;
   for (let f = 0; f < 4; f++) B_FLAM[B.OAK_STAIRS + f] = 1;
@@ -1688,6 +1775,18 @@ function initRegistry() {
   defItem(I.BULLET, '총알', { icon: 'bullet' });
   // the shield (js/shield.js)
   defItem(I.SHIELD, '방패', { icon: 'shield', stack: 1, shield: { dur: 336 } });
+  // the Bed Wars shop's own things (js/bedwars.js says what they do)
+  const potion = (id, name, b) => defItem(id, name, { icon: 'xpbottle', pal: { a: vary(b, 0.4), b, h: mix3(b, [255, 255, 255], 0.65), c: [140, 104, 58] }, stack: 1, hidden: true, food: { hunger: 0, sat: 0, always: true } });
+  potion(I.POTION_SPEED, '신속의 물약', [112, 190, 236]);
+  potion(I.POTION_JUMP, '도약의 물약', [90, 226, 96]);
+  potion(I.POTION_INVIS, '투명화 물약', [176, 184, 206]);
+  defItem(I.MAGIC_MILK, '마법의 우유', { icon: 'bucket', fill: [246, 246, 240], stack: 1, hidden: true, food: { hunger: 0, sat: 0, always: true } });
+  defItem(I.BEDBUG, '침대 벌레', { icon: 'ball', pal: { a: [150, 160, 170], b: [214, 224, 232], c: [240, 246, 250], d: [255, 255, 255] }, stack: 16, hidden: true, throwable: true });
+  defItem(I.DREAM_DEFENDER, '꿈의 수호자', { icon: 'egg', shell: [222, 216, 206], spot: [120, 160, 96], hidden: true });
+  defItem(I.BRIDGE_EGG, '다리 달걀', { icon: 'egg', shell: [238, 226, 196], spot: [96, 150, 220], stack: 16, hidden: true, throwable: true });
+  defItem(I.POPUP_TOWER, '휴대용 간이 탑', { icon: 'tower', hidden: true });
+  defItem(I.GOLD_PICKAXE, '금 곡괭이', { icon: 'pickaxe', color: [250, 214, 60], stack: 1, hidden: true, tool: { type: 'pickaxe', tier: 1, speed: 12, dur: 32, attack: 2, atkSpeed: 1.2 } });
+  defItem(I.FIREBALL, '화염구', { icon: 'ball', pal: { a: [120, 34, 8], b: [214, 82, 16], c: [250, 160, 40], d: [255, 236, 130] }, hidden: true });
   buildIcons();
   initRecipes();
   initSmelting();
@@ -1704,6 +1803,7 @@ const ICON_URL = {};
 const ICON_CANVAS = {};
 
 const ICON_TEMPLATES = {
+  tower: ['................', '..WW..WWWW..WW..', '..ww..wwww..ww..', '..wwwwwwwwwwww..', '...WwwwwwwwwW...', '....WwwwwwwW....', '....WwwkkwwW....', '....WwwkkwwW....', '....WwwwwwwW....', '....aaaaaaaa....', '...acccccccca...', '...abbbkkbbba...', '...aaaakkaaaa...', '...abbbbbbbba...', '...aaaaaaaaaa...', '................'],
   pistol: ['................', '................', '.k............r.', '.LLLLLLLLLLLLLL.', '.MdMdMMMDDMMMMMk', '.MdMdMMMDDMMMMMk', '.ddddddddddddd..', '..hhhd..k.d.....', '..hhhd.k..d.....', '.hhhhdddddd.....', '.hhhh...........', '.hhhh...........', 'hhhh............', 'hhhh............', 'dddd............', '................'],
   bullet: ['................', '................', '.......cc.......', '......cCCc......', '......CWCc......', '.....cCWCCc.....', '.....cCWCCc.....', '.....cccccc.....', '.....bBYBBb.....', '.....bBYBBb.....', '.....bBYBBb.....', '.....bBYBBb.....', '.....bbbbbb.....', '....bBBYBBBb....', '....bbbbbbbb....', '................'],
   stick: ['................', '................', '............hH..', '...........hH...', '..........hH....', '.........hH.....', '........hH......', '.......hH.......', '......hH........', '.....hH.........', '....hH..........', '...hH...........', '..hH............', '................', '................', '................'],
@@ -1828,7 +1928,7 @@ function blockIconCanvas(id) {
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   const r = B_RENDER[id], f = B_FACES[id];
-  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE || BLOCKS[id].rail) {
+  if (r === R_CROSS || r === R_TORCH || r === R_WTORCH || r === R_CROP || r === R_DOOR || r === R_FIRE || r === R_PORTAL || r === R_PANE || BLOCKS[id].rail || BLOCKS[id].ladder) {
     ctx.drawImage(tileCanvas(f[0], 1), 0, 0, 16, 16, 4, 4, 40, 40);
     return c;
   }
@@ -1915,13 +2015,14 @@ function itemIconCanvas(def) {
     case 'book': return drawTemplate(ICON_TEMPLATES.book, def.ebook
       ? { a: [60, 20, 80], b: [130, 60, 170], c: [230, 190, 255], w: [236, 232, 210] }
       : { a: [70, 40, 20], b: [140, 82, 40], c: [190, 140, 80], w: [236, 232, 210] });
-    case 'xpbottle': return drawTemplate(ICON_TEMPLATES.xpbottle, { a: [40, 80, 40], b: [140, 230, 90], h: [230, 255, 200], c: [140, 104, 58] });
+    case 'xpbottle': return drawTemplate(ICON_TEMPLATES.xpbottle, def.pal || { a: [40, 80, 40], b: [140, 230, 90], h: [230, 255, 200], c: [140, 104, 58] });
     case 'feather': return drawTemplate(ICON_TEMPLATES.feather, { w: [246, 246, 246], l: [190, 190, 196], q: [120, 120, 124] });
     case 'bucket': return drawTemplate(ICON_TEMPLATES.bucket, { a: [56, 56, 60], M: [146, 146, 152], L: [206, 206, 212], f: def.fill });
     case 'rod': return drawTemplate(ICON_TEMPLATES.rod, { h: handle, s: [220, 220, 220], k: [110, 110, 116] });
     case 'fish': return drawTemplate(ICON_TEMPLATES.fish, FISH_PAL[def.pal]);
     case 'bed': return drawTemplate(ICON_TEMPLATES.bed, { w: [240, 240, 236], r: [176, 30, 34], p: [140, 100, 56] });
     case 'minecart': return drawTemplate(ICON_TEMPLATES.minecart, { a: [40, 40, 44], L: [206, 206, 212], M: [150, 150, 156], d: [96, 96, 102], k: [26, 26, 28], K: [84, 84, 90] });
+    case 'tower': return drawTemplate(ICON_TEMPLATES.tower, { a: [74, 52, 30], b: [164, 128, 78], c: [204, 170, 112], w: [214, 74, 66], W: [160, 44, 40], k: [40, 30, 22] });
     case 'shield': return drawTemplate(shieldPattern(16).map(r => '.' + r + '.'), SHIELD_PAL);
     case 'boat': return drawTemplate(ICON_TEMPLATES.boat, { a: [74, 52, 30], b: [164, 128, 78], c: [120, 90, 52], h: [140, 104, 58] });
   }
